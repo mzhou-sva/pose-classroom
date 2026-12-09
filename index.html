@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Studio Signals | Desk Ripple (Demo)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="screen">
+    <canvas id="board" width="1280" height="720"></canvas>
+    <div id="closers" class="closers"></div>
+  </main>
+
+  <aside id="panel">
+    <h1>Desk Ripple <small>Demo preview</small></h1>
+
+    <section>
+      <h2>STATUS</h2>
+      <ul id="people" class="people"></ul>
+    </section>
+
+    <section>
+      <h2>HOW IT WORKS</h2>
+      <ul class="how">
+        <li><b>Place</b> put your doll in a zone of your own sheet: <em>Focus</em>, <em>Interact</em> or <em>Feedback</em>.</li>
+        <li><b>Ripple</b> Interact sends out green ripples, Feedback sends out orange ripples. Focus stays quiet.</li>
+        <li><b>Yes</b> if you are in Interact, turn your doll toward the person with the orange ripple. The screen shows "B can go talk to C".</li>
+        <li><b>Not now</b> do nothing, or move to Focus. The ripple fades by itself and the screen never shows who said no.</li>
+        <li><b>Close</b> press Close on the screen, or move your doll to another zone.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>TRY IT: PLACE THE DOLLS</h2>
+      <div id="sim" class="sim"></div>
+    </section>
+
+    <section>
+      <h2>WHAT HAPPENED</h2>
+      <ol id="log" class="log"></ol>
+    </section>
+  </aside>
+
+  <div id="start">
+    <h2>Desk Ripple</h2>
+    <p>DEMO: a preview of the interaction on the big screen.<br>Use the buttons on the right to put each doll in a zone and see what the screen shows.</p>
+    <button id="demoButton" type="button" >[ Start the demo ]</button>
+  </div>
+
+  <script src="desk.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
