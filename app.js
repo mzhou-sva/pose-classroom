@@ -270,7 +270,7 @@ function drawSeat(p, index, now) {
 
   ctx.fillStyle = p.link ? GREEN : p.zone ? color : '#6b7380';
   ctx.font = `700 32px ${FONT}`;
-  ctx.fillText(`${p.name} · ${p.status}`, x, SEAT_Y + 112);
+  ctx.fillText(p.zone ? `${p.name} in ${ZONES[p.zone].name}` : `${p.name} · ${p.status}`, x, SEAT_Y + 112);
 
   ctx.fillStyle = '#9aa4b2';
   ctx.font = `400 19px ${FONT}`;
@@ -309,6 +309,7 @@ function drawLink(link, snapshot, now) {
   ctx.quadraticCurveTo(mx, my - lift, x2, SEAT_Y);
   ctx.stroke();
   ctx.restore();
+  rings((x1 + x2) / 2, SEAT_Y, '#ffffff', now, 2400, 150, 3, 14);
   for (let k = 0; k < 3; k++) {
     const t = ((now / 1800) + k / 3) % 1;
     const px = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * mx + t * t * x2;
@@ -335,6 +336,50 @@ function drawLink(link, snapshot, now) {
   ctx.fillText(label, mx, ly + 1);
 }
 
+function drawMeeting(question, now) {
+  const xr = seatX(board.indexOf(question.asker));
+  const names = question.helpers.map((h) => board.nameOf(h));
+  const first = seatX(board.indexOf(question.helpers[0]));
+  const mid = (xr + first) / 2;
+  for (const h of question.helpers) {
+    const xh = seatX(board.indexOf(h));
+    const m = (xr + xh) / 2;
+    for (let k = 0; k < 5; k++) {
+      const t = (now / 1800 + k / 5) % 1;
+      ctx.globalAlpha = 0.9 * Math.sin(Math.PI * t);
+      ctx.fillStyle = ORANGE;
+      ctx.beginPath();
+      ctx.arc(xr + (m - xr) * t, SEAT_Y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = GREEN;
+      ctx.beginPath();
+      ctx.arc(xh + (m - xh) * t, SEAT_Y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    rings(m, SEAT_Y, '#ffffff', now, 1800, 90, 2, 12);
+  }
+  const label = `Can ${joinList(names)} talk with ${board.nameOf(question.asker)}?`;
+  ctx.font = `700 26px ${FONT}`;
+  const width = ctx.measureText(label).width + 44;
+  const y = SEAT_Y - 125;
+  ctx.fillStyle = 'rgba(11,14,20,0.92)';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(mid - width / 2, y - 24, width, 48, 24);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, mid, y + 1);
+}
+
+function joinList(names) {
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0];
+}
+
 function drawScreen(snapshot, now) {
   ctx.fillStyle = '#0b0e14';
   ctx.fillRect(0, 0, W, H);
@@ -355,6 +400,7 @@ function drawScreen(snapshot, now) {
 
   snapshot.links.forEach((link) => drawLink(link, snapshot, now));
   snapshot.people.forEach((p, i) => drawSeat(p, i, now));
+  snapshot.questions.forEach((q) => drawMeeting(q, now));
 
   if (snapshot.people.every((p) => !p.zone)) {
     ctx.textAlign = 'center';

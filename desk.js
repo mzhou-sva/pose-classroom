@@ -14,9 +14,9 @@
   const FOCUS_RECEIVES_REQUESTS = false;
 
   const ZONES = {
-    focus: { name: 'Focus', status: 'Focusing', color: '#7c8cff' },
-    interact: { name: 'Interact', status: 'Open to interact', color: '#3ecf8e' },
-    feedback: { name: 'Feedback', status: 'Needs feedback', color: '#ffb547' },
+    focus: { name: 'Focus', status: 'In Focus', color: '#7c8cff' },
+    interact: { name: 'Interact', status: 'In Interact', color: '#3ecf8e' },
+    feedback: { name: 'Feedback', status: 'In Feedback', color: '#ffb547' },
   };
   const ZONE_ORDER = ['focus', 'interact', 'feedback'];
   const ABSENT_STATUS = 'Not on desk';
@@ -364,12 +364,12 @@
       const others = (z) => this.inZone(z).filter((o) => o !== id);
 
       if (zone === 'focus') {
-        events.push(move(`${name} is focusing.`));
+        events.push(move(`${name} is in Focus.`));
       } else if (zone === 'interact') {
         const asking = this.openRequesters().filter((o) => o !== id);
         events.push(asking.length
-          ? move(`${name} is open to interact. ${joinNames(asking.map((o) => this.nameOf(o)))} ${asking.length > 1 ? 'need' : 'needs'} feedback.`, 'offer', { with: asking[0] })
-          : move(`${name} is open to interact.`));
+          ? move(`${name} is in Interact. ${joinNames(asking.map((o) => this.nameOf(o)))} ${asking.length > 1 ? 'need' : 'needs'} feedback.`, 'offer', { with: asking[0] })
+          : move(`${name} is in Interact.`));
       } else if (zone === 'feedback') {
         const open = others('interact');
         events.push(open.length
@@ -400,6 +400,13 @@
       }
       if (s.zone === 'focus') return 'Please do not disturb';
       return '';
+    }
+
+    questions() {
+      return this.openRequesters()
+        .filter((asker) => !this.busy(asker))
+        .map((asker) => ({ asker, helpers: this.inZone('interact').filter((h) => h !== asker && !this.busy(h)) }))
+        .filter((q) => q.helpers.length);
     }
 
     linkOf(id) {
@@ -436,6 +443,7 @@
       return {
         people,
         links: [...this.links].map(([asker, l]) => ({ asker, helper: l.helper, since: l.since })),
+        questions: this.questions(),
         focus: this.inZone('focus').map((o) => this.nameOf(o)),
         interact: this.inZone('interact').map((o) => this.nameOf(o)),
         feedback: this.inZone('feedback').map((o) => this.nameOf(o)),
