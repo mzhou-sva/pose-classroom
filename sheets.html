@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Studio Signals | Desk Ripple | Print the Sheets and Dolls</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    @page { size: A4 portrait; margin: 0; }
+    body { margin: 0; background: #fff; color: #111; font-family: "Helvetica Neue", "PingFang SC", Arial, sans-serif; }
+    .intro { padding: 16mm 14mm 0; max-width: 190mm; font-size: 14px; line-height: 1.6; color: #333; }
+    .intro h1 { margin: 0 0 6px; font-size: 22px; color: #111; }
+    .page { width: 210mm; height: 297mm; position: relative; page-break-after: always; break-after: page; overflow: hidden; }
+    .sheet { position: absolute; left: 10mm; top: 10mm; width: 190mm; height: 277mm; }
+    .zone { position: absolute; left: 11mm; width: 168mm; height: 85mm; border: 1.2mm solid #111; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+    .zone b { font-size: 12mm; letter-spacing: 0.04em; }
+    .zone span { margin-top: 2mm; font-size: 4.2mm; color: #444; max-width: 110mm; line-height: 1.4; }
+    .zone.focus { top: 11mm; background: #eef0ff; }
+    .zone.interact { top: 96mm; background: #e9f8f0; border-top-width: 0; border-bottom-width: 0; }
+    .zone.feedback { top: 181mm; background: #fff4e0; }
+    .marker { position: absolute; width: 22mm; height: 22mm; background: #fff; padding: 1mm; }
+    .marker svg { width: 100%; height: 100%; display: block; }
+    .letter { position: absolute; left: 24mm; top: 13mm; font-size: 16mm; font-weight: 800; }
+    .dolls { padding: 14mm; }
+    .dolls h2 { margin: 0 0 4mm; font-size: 18px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8mm; }
+    .card { width: 62mm; border: 0.4mm dashed #888; border-radius: 3mm; padding: 4mm; text-align: center; break-inside: avoid; }
+    .face { height: 24mm; margin: 0 auto 2mm; }
+    .face svg { height: 100%; }
+    .front { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: #333; }
+    .qr { width: 46mm; height: 46mm; margin: 2mm auto 0; }
+    .qr svg { width: 100%; height: 100%; display: block; }
+    .name { margin-top: 2mm; font-size: 15px; font-weight: 700; }
+    .code { font: 11px ui-monospace, Menlo, monospace; color: #555; }
+    @media print { .intro { padding-top: 8mm; } .noprint { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="intro">
+      <h1>Desk Ripple: print the sheets and dolls</h1>
+      <p>Print at 100 % on A4 (no "fit to page"). Pages 2 to 4 are one sheet for each student: three zones and four corner codes. Put the three sheets side by side on the long table so the camera above sees all of them. The last page holds the three dolls: cut each card out and stick it on a small block that can be turned.</p>
+      <p>The four corner codes tell the camera where the sheet is, so the zones still work if the sheet is nudged or the camera is moved. Keep every corner code uncovered and flat.</p>
+      <p class="noprint">Zones from top to bottom of each sheet: Focus, Interact, Feedback. The sheet's top edge is the edge farthest from the student.</p>
+    </div>
+  </div>
+  <div id="sheets"></div>
+  <div class="page dolls">
+    <h2>Dolls</h2>
+    <p style="margin:0 0 6mm;font-size:13px;color:#444;line-height:1.6">The top edge of the QR code is the front of the doll: it points where the doll looks. To say yes to someone's request, turn your doll toward them.</p>
+    <div id="dolls" class="row"></div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+  <script src="desk.js"></script>
+  <script>
+    const { PEOPLE, ZONES, ZONE_ORDER, cornerCode } = DeskSignals;
+
+    function qrSvg(text) {
+      const qr = qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    }
+
+    const TEXT = {
+      focus: 'I am working on my own. Please do not disturb.',
+      interact: 'I am free and happy to talk or help.',
+      feedback: 'I need feedback or help.',
+    };
+    const PLACE = { tl: 'left:0;top:0', tr: 'right:0;top:0', bl: 'left:0;bottom:0', br: 'right:0;bottom:0' };
+
+    document.getElementById('sheets').innerHTML = PEOPLE.map((p) => `
+      <div class="page"><div class="sheet">
+        ${ZONE_ORDER.map((zone) => `<div class="zone ${zone}"><b>${ZONES[zone].name.toUpperCase()}</b><span>${TEXT[zone]}</span></div>`).join('')}
+        ${['tl', 'tr', 'bl', 'br'].map((c) => `<div class="marker" style="${PLACE[c]}">${qrSvg(cornerCode(p.id, c))}</div>`).join('')}
+        <div class="letter">${p.name}</div>
+      </div></div>`).join('');
+
+    const FACE = `<svg viewBox="0 0 120 70" aria-hidden="true">
+      <path d="M10 66 Q10 8 60 8 Q110 8 110 66 Z" fill="#fff" stroke="#111" stroke-width="3"/>
+      <circle cx="42" cy="38" r="6" fill="#111"/><circle cx="78" cy="38" r="6" fill="#111"/>
+      <path d="M44 52 Q60 62 76 52" fill="none" stroke="#111" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="M52 8 L60 -2 L68 8" fill="#111" transform="translate(0 4)"/>
+    </svg>`;
+
+    document.getElementById('dolls').innerHTML = PEOPLE.map((p) => `
+      <div class="card"><div class="face">${FACE}</div><div class="front">&#9650; FRONT</div>
+        <div class="qr">${qrSvg(p.code)}</div><div class="name">Doll ${p.name}</div><div class="code">${p.code}</div></div>`).join('');
+  </script>
+</body>
+</html>

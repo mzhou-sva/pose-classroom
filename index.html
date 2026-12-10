@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Studio Signals | Desk Ripple (Demo)</title>
+  <title>Studio Signals | Desk Ripple</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,7 +13,17 @@
   </main>
 
   <aside id="panel">
-    <h1>Desk Ripple <small>Demo preview</small></h1>
+    <h1>Desk Ripple <small>Studio Signals on a real desk</small></h1>
+
+    <section>
+      <h2>CAMERA VIEW</h2>
+      <div id="preview" class="preview">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <p id="previewEmpty">No camera. Use the demo buttons below.</p>
+      </div>
+      <p id="papers" class="papers"></p>
+    </section>
 
     <section>
       <h2>STATUS</h2>
@@ -32,7 +42,7 @@
     </section>
 
     <section>
-      <h2>TRY IT: PLACE THE DOLLS</h2>
+      <h2>NO CAMERA? PLACE DOLLS BY HAND</h2>
       <div id="sim" class="sim"></div>
     </section>
 
@@ -44,10 +54,15 @@
 
   <div id="start">
     <h2>Desk Ripple</h2>
-    <p>DEMO: a preview of the interaction on the big screen.<br>Use the buttons on the right to put each doll in a zone and see what the screen shows.</p>
-    <button id="demoButton" type="button" >[ Start the demo ]</button>
+    <p>Three students, three printed sheets, one camera above the desk, one big screen.<br>Put your doll in a zone to show how you are right now.</p>
+    <button id="startButton" type="button">[ Open camera ]</button>
+    <button id="demoButton" type="button" class="ghost">[ Try the demo without a camera ]</button>
+    <p id="startMessage"></p>
+    <p class="codes">Dolls: <code>phone</code> = A, <code>object-a</code> = B, <code>object-b</code> = C. Each sheet has four corner codes, <code>corner-a-tl</code> to <code>corner-c-br</code>.<br>The top edge of a doll's code points where it looks. <a href="sheets.html">Print the sheets and dolls</a>.</p>
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <script src="scanner.js"></script>
   <script src="desk.js"></script>
   <script src="app.js"></script>
 </body>

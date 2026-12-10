@@ -1,15 +1,21 @@
 const { DeskBoard, ZONES, ZONE_ORDER } = DeskSignals;
 
+const video = document.getElementById('webcam');
+const overlay = document.getElementById('overlay');
+const overlayCtx = overlay.getContext('2d');
 const screenEl = document.getElementById('screen');
 const boardCanvas = document.getElementById('board');
 const ctx = boardCanvas.getContext('2d');
 const closers = document.getElementById('closers');
 const peopleList = document.getElementById('people');
+const papersLine = document.getElementById('papers');
 const logList = document.getElementById('log');
 const sim = document.getElementById('sim');
 const startScreen = document.getElementById('start');
+const startMessage = document.getElementById('startMessage');
 
 const board = new DeskBoard();
+const scanner = new QRScanner();
 const LOG_LIMIT = 8;
 const BANNER_MS = 7000;
 const W = boardCanvas.width;
@@ -19,11 +25,19 @@ const FONT = '"Helvetica Neue","PingFang SC",Arial,sans-serif';
 const GREEN = '#3ecf8e';
 const ORANGE = '#ffb547';
 let running = false;
+let cameraOn = false;
 let lastKey = '';
 let banner = { text: '', kind: '', at: -Infinity };
 
 const seatX = (index) => (W / board.people.length) * (index + 0.5);
 const zoneColor = (zone, fallback = '#4b5563') => (zone ? ZONES[zone].color : fallback);
+
+function setOverlaySize(width, height) {
+  overlay.width = width;
+  overlay.height = height;
+  board.aspect = width / height;
+}
+setOverlaySize(1600, 900);
 
 function renderPeople(snapshot) {
   peopleList.innerHTML = '';
@@ -35,6 +49,9 @@ function renderPeople(snapshot) {
     li.innerHTML = `<div class="avatar" style="background:${p.color}">${p.name}</div><div><div class="status">${p.status}</div><div class="detail">${p.hint || (p.pending ? `Moving to ${ZONES[p.pending].name}…` : '')}</div></div>`;
     peopleList.appendChild(li);
   }
+  papersLine.textContent = cameraOn
+    ? `Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}`
+    : '';
 }
 
 function renderClosers(snapshot) {
@@ -98,6 +115,21 @@ function renderSim(snapshot) {
   }
 }
 
+async function openCamera() {
+  const steps = [[2560, 1440], [1920, 1080], [1280, 720], [640, 480]];
+  for (const [width, height] of steps) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30 } },
+        audio: false,
+      });
+    } catch (error) {
+      if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(error.name)) throw error;
+    }
+  }
+  return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+}
+
 function begin() {
   startScreen.classList.add('hidden');
   refresh([]);
@@ -107,7 +139,27 @@ function begin() {
   }
 }
 
+document.getElementById('startButton').addEventListener('click', async () => {
+  startMessage.textContent = 'Opening camera…';
+  try {
+    video.srcObject = await openCamera();
+    cameraOn = true;
+  } catch (error) {
+    console.error('Unable to access webcam:', error);
+    startMessage.textContent = 'Could not open the camera. Allow camera access (needs http://localhost or HTTPS), or try the demo without a camera.';
+    return;
+  }
+  board.useCamera();
+  document.body.classList.add('camera');
+  begin();
+});
+
 document.getElementById('demoButton').addEventListener('click', begin);
+
+video.addEventListener('loadedmetadata', () => {
+  setOverlaySize(video.videoWidth, video.videoHeight);
+  scanner.reset(video.videoWidth, video.videoHeight);
+});
 
 function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen();
@@ -117,6 +169,43 @@ boardCanvas.addEventListener('dblclick', toggleFullscreen);
 document.addEventListener('keydown', (event) => {
   if (event.key === 'f' && !/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) toggleFullscreen();
 });
+
+function drawBox(location, color) {
+  const { topLeftCorner: a, topRightCorner: b, bottomRightCorner: c, bottomLeftCorner: d } = location;
+  overlayCtx.strokeStyle = color;
+  overlayCtx.lineWidth = Math.max(3, overlay.width * 0.003);
+  overlayCtx.beginPath();
+  overlayCtx.moveTo(a.x, a.y);
+  [b, c, d].forEach((p) => overlayCtx.lineTo(p.x, p.y));
+  overlayCtx.closePath();
+  overlayCtx.stroke();
+}
+
+function drawPreviewTag(x, y, text, color) {
+  const size = Math.max(14, overlay.width * 0.014);
+  overlayCtx.font = `600 ${size}px ${FONT}`;
+  const width = overlayCtx.measureText(text).width + size;
+  overlayCtx.fillStyle = 'rgba(14,16,19,0.85)';
+  overlayCtx.fillRect(x, y, width, size * 1.7);
+  overlayCtx.fillStyle = color;
+  overlayCtx.textBaseline = 'middle';
+  overlayCtx.fillText(text, x + size / 2, y + size * 0.85);
+}
+
+function drawPreview(detected, snapshot) {
+  overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+  const byId = new Map(snapshot.people.map((p) => [p.id, p]));
+  for (const { parsed, location } of detected) {
+    if (parsed.kind === 'corner') {
+      drawBox(location, snapshot.papers.find((q) => q.id === parsed.paper).corners >= 3 ? '#e8ecf0' : '#8b949e');
+      continue;
+    }
+    const p = byId.get(parsed.id);
+    const color = zoneColor(p.zone, p.color);
+    drawBox(location, color);
+    drawPreviewTag(Math.min(location.topLeftCorner.x, location.bottomLeftCorner.x), Math.max(location.bottomLeftCorner.y, location.bottomRightCorner.y) + 6, `${p.name} · ${p.status}`, color);
+  }
+}
 
 function wrap(text, maxWidth) {
   const lines = [];
@@ -297,13 +386,30 @@ function drawScreen(snapshot, now) {
 }
 
 function tick(now) {
-  board.observe(performance.now(), {});
+  const dolls = [];
+  const corners = [];
+  const detected = [];
+  if (cameraOn && video.readyState === video.HAVE_ENOUGH_DATA) {
+    for (const code of scanner.scan(video)) {
+      const parsed = DeskSignals.parseCode(code.data);
+      if (!parsed) continue;
+      const c = qrCenterOf(code.location);
+      const x = (c.x / overlay.width) * 100;
+      const y = (c.y / overlay.height) * 100;
+      if (parsed.kind === 'corner') corners.push({ paper: parsed.paper, corner: parsed.corner, x, y });
+      else dolls.push({ id: parsed.id, x, y, angle: qrFacingOf(code.location) });
+      detected.push({ parsed, location: code.location });
+    }
+  }
+  const events = board.observe(performance.now(), { dolls, corners });
   const snapshot = board.snapshot();
+  if (cameraOn) drawPreview(detected, snapshot);
   drawScreen(snapshot, now);
-  const key = JSON.stringify(snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request]));
-  if (key !== lastKey) {
+
+  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request]), snapshot.papers]);
+  if (events.length || key !== lastKey) {
     lastKey = key;
-    refresh([]);
+    refresh(events);
   }
   requestAnimationFrame(tick);
 }
