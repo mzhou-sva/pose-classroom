@@ -22,6 +22,14 @@
     .marker { position: absolute; width: 22mm; height: 22mm; background: #fff; padding: 1mm; }
     .marker svg { width: 100%; height: 100%; display: block; }
     .letter { position: absolute; left: 24mm; top: 13mm; font-size: 16mm; font-weight: 800; }
+    .sheet.barcode .zone { left: 20mm; width: 150mm; }
+    .sheet.barcode .marker { width: 40mm; height: 16mm; padding: 1mm; }
+    .sheet.barcode .letter { top: 22mm; }
+    .barcode-qr { width: 46mm; height: 20mm; margin: 4mm auto 0; }
+    .barcode-qr svg { width: 100%; height: 100%; display: block; }
+    .switch { padding: 0 14mm; font-size: 14px; }
+    .switch a { color: #111; margin-right: 12px; }
+    .switch a.on { font-weight: 700; text-decoration: none; }
     .dolls { padding: 14mm; }
     .dolls h2 { margin: 0 0 4mm; font-size: 18px; }
     .row { display: flex; flex-wrap: wrap; gap: 8mm; }
@@ -42,20 +50,24 @@
       <h1>Desk Ripple: print the sheets and dolls</h1>
       <p>Print at 100 % on A4 (no "fit to page"). Pages 2 to 4 are one sheet for each student: three zones and four corner codes. Put the three sheets side by side on the long table so the camera above sees all of them. The last page holds the three dolls: cut each card out and stick it on a small block that can be turned.</p>
       <p>The four corner codes tell the camera where the sheet is, so the zones still work if the sheet is nudged or the camera is moved. Keep every corner code uncovered and flat.</p>
+      <p class="noprint switch">Code type: <a id="useQr" href="?codes=qr">QR codes</a><a id="useBarcode" href="?codes=barcode">Barcodes (Code 128)</a></p>
       <p class="noprint">Zones from top to bottom of each sheet: Focus, Interact, Feedback. The sheet's top edge is the edge farthest from the student.</p>
     </div>
   </div>
   <div id="sheets"></div>
   <div class="page dolls">
     <h2>Dolls</h2>
-    <p style="margin:0 0 6mm;font-size:13px;color:#444;line-height:1.6">The top edge of the QR code is the front of the doll: it points where the doll looks. To say yes to someone's request, turn your doll toward them.</p>
+    <p style="margin:0 0 6mm;font-size:13px;color:#444;line-height:1.6">The top edge of the code is the front of the doll: it points where the doll looks. To say yes to someone's request, turn your doll toward them. A barcode shows the camera which doll it is and where it stands, but it cannot tell front from back, so a barcode doll says yes by lining up with the other person, in either direction.</p>
     <div id="dolls" class="row"></div>
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
   <script src="desk.js"></script>
   <script>
-    const { PEOPLE, ZONES, ZONE_ORDER, cornerCode } = DeskSignals;
+    const { PEOPLE, ZONES, ZONE_ORDER, cornerCode, shortCode } = DeskSignals;
+    const useBarcode = new URLSearchParams(location.search).get('codes') === 'barcode';
+    document.getElementById(useBarcode ? 'useBarcode' : 'useQr').className = 'on';
 
     function qrSvg(text) {
       const qr = qrcode(0, 'M');
@@ -64,17 +76,30 @@
       return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
     }
 
+    function barcodeSvg(text) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      JsBarcode(svg, text, { format: 'CODE128', width: 4, height: 90, margin: 14, displayValue: false });
+      svg.setAttribute('preserveAspectRatio', 'none');
+      return svg.outerHTML;
+    }
+
+    const cornerPayload = (paper, corner) => (useBarcode ? shortCode.corner(paper, corner) : cornerCode(paper, corner));
+    const dollPayload = (p) => (useBarcode ? shortCode.person(p.id) : p.code);
+    const codeSvg = (payload) => (useBarcode ? barcodeSvg(payload) : qrSvg(payload));
+
     const TEXT = {
       focus: 'I am working on my own. Please do not disturb.',
       interact: 'I am free and happy to talk or help.',
       feedback: 'I need feedback or help.',
     };
-    const PLACE = { tl: 'left:0;top:0', tr: 'right:0;top:0', bl: 'left:0;bottom:0', br: 'right:0;bottom:0' };
+    const PLACE = useBarcode
+      ? { tl: 'left:0;top:3mm', tr: 'right:0;top:3mm', bl: 'left:0;bottom:3mm', br: 'right:0;bottom:3mm' }
+      : { tl: 'left:0;top:0', tr: 'right:0;top:0', bl: 'left:0;bottom:0', br: 'right:0;bottom:0' };
 
     document.getElementById('sheets').innerHTML = PEOPLE.map((p) => `
-      <div class="page"><div class="sheet">
+      <div class="page"><div class="sheet ${useBarcode ? 'barcode' : ''}">
         ${ZONE_ORDER.map((zone) => `<div class="zone ${zone}"><b>${ZONES[zone].name.toUpperCase()}</b><span>${TEXT[zone]}</span></div>`).join('')}
-        ${['tl', 'tr', 'bl', 'br'].map((c) => `<div class="marker" style="${PLACE[c]}">${qrSvg(cornerCode(p.id, c))}</div>`).join('')}
+        ${['tl', 'tr', 'bl', 'br'].map((c) => `<div class="marker" style="${PLACE[c]}">${codeSvg(cornerPayload(p.id, c))}</div>`).join('')}
         <div class="letter">${p.name}</div>
       </div></div>`).join('');
 
@@ -87,7 +112,7 @@
 
     document.getElementById('dolls').innerHTML = PEOPLE.map((p) => `
       <div class="card"><div class="face">${FACE}</div><div class="front">&#9650; FRONT</div>
-        <div class="qr">${qrSvg(p.code)}</div><div class="name">Doll ${p.name}</div><div class="code">${p.code}</div></div>`).join('');
+        <div class="${useBarcode ? 'barcode-qr' : 'qr'}">${codeSvg(dollPayload(p))}</div><div class="name">Doll ${p.name}</div><div class="code">${dollPayload(p)}</div></div>`).join('');
   </script>
 </body>
 </html>

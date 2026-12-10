@@ -16,6 +16,7 @@ const startMessage = document.getElementById('startMessage');
 
 const board = new DeskBoard();
 const scanner = new QRScanner();
+const barcodes = new BarcodeScanner();
 const LOG_LIMIT = 8;
 const BANNER_MS = 7000;
 const W = boardCanvas.width;
@@ -50,7 +51,7 @@ function renderPeople(snapshot) {
     peopleList.appendChild(li);
   }
   papersLine.textContent = cameraOn
-    ? `Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}`
+    ? `Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}. Barcodes: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available (QR codes still work)' }[barcodes.state]}`
     : '';
 }
 
@@ -159,6 +160,8 @@ document.getElementById('demoButton').addEventListener('click', begin);
 video.addEventListener('loadedmetadata', () => {
   setOverlaySize(video.videoWidth, video.videoHeight);
   scanner.reset(video.videoWidth, video.videoHeight);
+  barcodes.reset(video.videoWidth, video.videoHeight);
+  barcodes.start();
 });
 
 function toggleFullscreen() {
@@ -436,14 +439,19 @@ function tick(now) {
   const corners = [];
   const detected = [];
   if (cameraOn && video.readyState === video.HAVE_ENOUGH_DATA) {
-    for (const code of scanner.scan(video)) {
+    barcodes.update(video, now);
+    const seen = [
+      ...scanner.scan(video).map((code) => ({ ...code, angle: qrFacingOf(code.location), axis: false })),
+      ...barcodes.current(now).map((code) => ({ ...code, angle: code.axis, axis: true })),
+    ];
+    for (const code of seen) {
       const parsed = DeskSignals.parseCode(code.data);
       if (!parsed) continue;
       const c = qrCenterOf(code.location);
       const x = (c.x / overlay.width) * 100;
       const y = (c.y / overlay.height) * 100;
       if (parsed.kind === 'corner') corners.push({ paper: parsed.paper, corner: parsed.corner, x, y });
-      else dolls.push({ id: parsed.id, x, y, angle: qrFacingOf(code.location) });
+      else dolls.push({ id: parsed.id, x, y, angle: code.angle, axis: code.axis });
       detected.push({ parsed, location: code.location });
     }
   }
@@ -452,7 +460,7 @@ function tick(now) {
   if (cameraOn) drawPreview(detected, snapshot);
   drawScreen(snapshot, now);
 
-  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request]), snapshot.papers]);
+  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request]), snapshot.papers, barcodes.state]);
   if (events.length || key !== lastKey) {
     lastKey = key;
     refresh(events);

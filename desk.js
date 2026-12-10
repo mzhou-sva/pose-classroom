@@ -28,6 +28,7 @@
     { id: 'c', code: 'object-b', name: 'C', color: '#c58b4e' },
   ];
   const CORNERS = { tl: [0, 0], tr: [1, 0], bl: [0, 1], br: [1, 1] };
+  const CORNER_ORDER = ['tl', 'tr', 'bl', 'br'];
 
   const cornerCode = (paper, corner) => `corner-${paper}-${corner}`;
 
@@ -36,8 +37,17 @@
     const person = PEOPLE.find((p) => p.code === code);
     if (person) return { kind: 'person', id: person.id };
     const match = /^corner-([abc])-(tl|tr|bl|br)$/.exec(code);
-    return match ? { kind: 'corner', paper: match[1], corner: match[2] } : null;
+    if (match) return { kind: 'corner', paper: match[1], corner: match[2] };
+    const shortCorner = /^([abc])([1-4])$/.exec(code);
+    if (shortCorner) return { kind: 'corner', paper: shortCorner[1], corner: CORNER_ORDER[Number(shortCorner[2]) - 1] };
+    const shortPerson = /^d([abc])$/.exec(code);
+    return shortPerson ? { kind: 'person', id: shortPerson[1] } : null;
   }
+
+  const shortCode = {
+    person: (id) => `D${id.toUpperCase()}`,
+    corner: (paper, corner) => `${paper.toUpperCase()}${CORNER_ORDER.indexOf(corner) + 1}`,
+  };
 
   function det3(m) {
     return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
@@ -123,6 +133,7 @@
         angle: DEFAULT_ANGLE,
         vx: 0,
         vy: 1,
+        axisMode: false,
         sim: false,
         simAim: null,
         aimCand: null,
@@ -176,7 +187,7 @@
       const events = [];
       this.updatePapers(now, corners);
       const seen = new Set();
-      for (const { id, x, y, angle } of dolls) {
+      for (const { id, x, y, angle, axis } of dolls) {
         const s = this.state.get(id);
         if (!s || seen.has(id)) continue;
         const { u, v } = this.mapFor(id, now)(x, y);
@@ -186,9 +197,15 @@
         s.sim = false;
         Object.assign(s, { x, y, u, v });
         if (Number.isFinite(angle)) {
-          s.vx = (1 - ANGLE_SMOOTHING) * s.vx + ANGLE_SMOOTHING * Math.cos(angle);
-          s.vy = (1 - ANGLE_SMOOTHING) * s.vy + ANGLE_SMOOTHING * Math.sin(angle);
-          s.angle = Math.atan2(s.vy, s.vx);
+          const a = axis ? angle * 2 : angle;
+          if (s.axisMode !== !!axis) {
+            s.axisMode = !!axis;
+            s.vx = Math.cos(a);
+            s.vy = Math.sin(a);
+          }
+          s.vx = (1 - ANGLE_SMOOTHING) * s.vx + ANGLE_SMOOTHING * Math.cos(a);
+          s.vy = (1 - ANGLE_SMOOTHING) * s.vy + ANGLE_SMOOTHING * Math.sin(a);
+          s.angle = Math.atan2(s.vy, s.vx) / (axis ? 2 : 1);
         }
         s.rawZone = zoneAtV(v, s.rawZone || s.zone);
         if (s.rawZone === s.zone) {
@@ -283,7 +300,11 @@
           s.aim = s.simAim && keys.includes(s.simAim) ? s.simAim : null;
           s.aimCand = s.aim;
         } else {
-          const gaps = keys.map((key) => ({ key, gap: angleGap(s.angle, this.angleToward(s, this.targetPos(key))) }));
+          const gaps = keys.map((key) => {
+            const to = this.angleToward(s, this.targetPos(key));
+            const gap = angleGap(s.angle, to);
+            return { key, gap: s.axisMode ? Math.min(gap, angleGap(s.angle + Math.PI, to)) : gap };
+          });
           const keep = gaps.find((g) => g.key === s.aimCand && g.gap < AIM_EXIT);
           const best = gaps.reduce((a, b) => (!a || b.gap < a.gap ? b : a), null);
           const cand = best && best.gap < AIM_ENTER ? best.key : keep ? keep.key : null;
@@ -433,6 +454,7 @@
           link: link ? { with: this.nameOf(link.id), withId: link.id, role: link.role } : null,
           aim: s.aim,
           angle: s.sim && target ? this.angleToward(s, target) : s.angle,
+          axis: s.axisMode,
           x: s.x,
           y: s.y,
           u: s.u,
@@ -454,6 +476,6 @@
 
   global.DeskSignals = {
     DeskBoard, PEOPLE, ZONES, ZONE_ORDER, CORNERS, ABSENT_STATUS, TALK_STATUS,
-    SETTLE_MS, LEAVE_MS, AIM_HOLD_MS, FADE_MS, cornerCode, parseCode, fitPaper, zoneAtV,
+    SETTLE_MS, LEAVE_MS, AIM_HOLD_MS, FADE_MS, cornerCode, shortCode, parseCode, fitPaper, zoneAtV,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

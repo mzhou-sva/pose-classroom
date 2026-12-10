@@ -159,7 +159,122 @@
     return Math.atan2(y, x);
   }
 
+  const BARCODE_MODULE = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/es/ponyfill.min.js';
+  const BARCODE_WIDTH = 1280;
+  const BARCODE_STEPS = [0, 30, 60, 90, 120, 150];
+  const BARCODE_KEEP_MS = 1200;
+
+  function topEdgeAngle(points) {
+    const [a, b, c, d] = points;
+    return Math.atan2((a.y + b.y) / 2 - (d.y + c.y) / 2, (a.x + b.x) / 2 - (d.x + c.x) / 2);
+  }
+
+  class BarcodeScanner {
+    constructor() {
+      this.canvas = document.createElement('canvas');
+      this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+      this.turned = document.createElement('canvas');
+      this.turnedCtx = this.turned.getContext('2d', { willReadFrequently: true });
+      this.detector = null;
+      this.state = 'idle';
+      this.busy = false;
+      this.found = [];
+      this.foundAt = -Infinity;
+      this.scale = 1;
+    }
+
+    async start() {
+      if (this.state !== 'idle') return;
+      this.state = 'loading';
+      try {
+        const { BarcodeDetector } = await import(BARCODE_MODULE);
+        this.detector = new BarcodeDetector({ formats: ['code_128'] });
+        this.state = 'ready';
+      } catch (error) {
+        console.error('Barcode support could not be loaded:', error);
+        this.state = 'failed';
+      }
+    }
+
+    reset(videoWidth, videoHeight) {
+      this.scale = Math.min(1, BARCODE_WIDTH / videoWidth);
+      this.canvas.width = Math.round(videoWidth * this.scale);
+      this.canvas.height = Math.round(videoHeight * this.scale);
+      const diagonal = Math.ceil(Math.hypot(this.canvas.width, this.canvas.height));
+      this.turned.width = diagonal;
+      this.turned.height = diagonal;
+      this.found = [];
+    }
+
+    update(source, now) {
+      if (this.state !== 'ready' || this.busy || !this.canvas.width) return;
+      this.busy = true;
+      this.run(source)
+        .then((found) => {
+          this.found = found;
+          this.foundAt = now;
+        })
+        .catch((error) => console.error('Barcode scan failed:', error))
+        .finally(() => { this.busy = false; });
+    }
+
+    current(now) {
+      return now - this.foundAt < BARCODE_KEEP_MS ? this.found : [];
+    }
+
+    async run(source) {
+      this.ctx.drawImage(source, 0, 0, this.canvas.width, this.canvas.height);
+      const cx = this.canvas.width / 2;
+      const cy = this.canvas.height / 2;
+      const half = this.turned.width / 2;
+      const hits = [];
+      for (const step of BARCODE_STEPS) {
+        const angle = (step * Math.PI) / 180;
+        this.turnedCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this.turnedCtx.fillStyle = '#ffffff';
+        this.turnedCtx.fillRect(0, 0, this.turned.width, this.turned.height);
+        this.turnedCtx.translate(half, half);
+        this.turnedCtx.rotate(-angle);
+        this.turnedCtx.drawImage(this.canvas, -cx, -cy);
+        for (const code of await this.detector.detect(this.turned)) {
+          const points = code.cornerPoints.map((p) => {
+            const dx = p.x - half;
+            const dy = p.y - half;
+            return {
+              x: (cx + dx * Math.cos(angle) - dy * Math.sin(angle)) / this.scale,
+              y: (cy + dx * Math.sin(angle) + dy * Math.cos(angle)) / this.scale,
+            };
+          });
+          hits.push({ data: code.rawValue, points });
+        }
+      }
+      return this.merge(hits);
+    }
+
+    merge(hits) {
+      const groups = [];
+      for (const hit of hits) {
+        const center = centerOf({ topLeftCorner: hit.points[0], topRightCorner: hit.points[1], bottomRightCorner: hit.points[2], bottomLeftCorner: hit.points[3] });
+        const side = Math.hypot(hit.points[1].x - hit.points[0].x, hit.points[1].y - hit.points[0].y) || 1;
+        const group = groups.find((g) => g.data === hit.data && Math.hypot(g.center.x - center.x, g.center.y - center.y) < side);
+        if (group) group.hits.push({ ...hit, center });
+        else groups.push({ data: hit.data, center, hits: [{ ...hit, center }] });
+      }
+      return groups.map((g) => {
+        const sx = g.hits.reduce((sum, h) => sum + Math.cos(2 * topEdgeAngle(h.points)), 0);
+        const sy = g.hits.reduce((sum, h) => sum + Math.sin(2 * topEdgeAngle(h.points)), 0);
+        const best = g.hits[0].points;
+        return {
+          data: g.data,
+          axis: Math.atan2(sy, sx) / 2,
+          location: { topLeftCorner: best[0], topRightCorner: best[1], bottomRightCorner: best[2], bottomLeftCorner: best[3] },
+        };
+      });
+    }
+  }
+
   global.QRScanner = QRScanner;
+  global.BarcodeScanner = BarcodeScanner;
   global.qrFacingOf = facingOf;
   global.qrCenterOf = centerOf;
   global.qrSideOf = sideOf;
