@@ -8,8 +8,26 @@
       rotate: 0,
       focus: 'continuous',
       deviceLabel: '',
+      match: null,
+    },
+    wyze: {
+      match: /wyze/i,
+      resolutions: [[1920, 1080], [1280, 720], [640, 480]],
+      frameRate: 20,
+      focus: null,
+    },
+    usb: {
+      match: /usb|webcam|1080/i,
+      resolutions: [[1920, 1080], [1280, 720], [640, 480]],
+      frameRate: 30,
+      focus: 'continuous',
     },
   };
+
+  function profileFor(label) {
+    const name = Object.keys(PROFILES).find((key) => PROFILES[key].match && PROFILES[key].match.test(label || ''));
+    return name || 'default';
+  }
 
   function stored() {
     try {
@@ -29,7 +47,8 @@
 
   function settings() {
     const query = new URLSearchParams(global.location ? global.location.search : '');
-    const profile = { ...PROFILES.default, ...(PROFILES[query.get('camera')] || {}) };
+    const forced = PROFILES[query.get('camera')] ? query.get('camera') : '';
+    const profile = { ...PROFILES.default, ...(forced ? PROFILES[forced] : {}), profileForced: forced };
     const saved = stored();
     if (saved.rotate !== undefined) profile.rotate = saved.rotate;
     if (query.has('rotate')) profile.rotate = Number(query.get('rotate')) || 0;
@@ -67,8 +86,14 @@
     }
   }
 
+  let active = { profile: 'default', label: '' };
+
   async function open(config = settings()) {
     const deviceId = await pickDevice(config);
+    if (deviceId && !config.profileForced) {
+      const known = (await list()).find((d) => d.id === deviceId);
+      if (known) config = { ...config, ...PROFILES[profileFor(known.label)] };
+    }
     const device = deviceId ? { deviceId: { exact: deviceId } } : {};
     for (const [width, height] of config.resolutions) {
       try {
@@ -76,7 +101,11 @@
           video: { ...device, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: config.frameRate } },
           audio: false,
         });
-        await tune(stream, config);
+        const track = stream.getVideoTracks()[0];
+        const name = config.profileForced || profileFor(track && track.label);
+        const used = { ...config, ...PROFILES[name], rotate: config.rotate };
+        await tune(stream, used);
+        active = { profile: name, label: track ? track.label : '' };
         return stream;
       } catch (error) {
         if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(error.name)) throw error;
@@ -101,5 +130,5 @@
     return { x, y, angle, width: w, height: h };
   }
 
-  global.DeskCamera = { PROFILES, settings, list, open, orient, remember };
+  global.DeskCamera = { PROFILES, profileFor, settings, list, open, orient, remember, active: () => active };
 })(typeof window !== 'undefined' ? window : globalThis);

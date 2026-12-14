@@ -54,7 +54,7 @@ function renderPeople(snapshot) {
     peopleList.appendChild(li);
   }
   papersLine.textContent = cameraOn
-    ? `Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}. Barcodes: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available (QR codes still work)' }[barcodes.state]}`
+    ? `${DeskCamera.active().label || 'Camera'} (${DeskCamera.active().profile}${video.videoWidth ? `, ${video.videoWidth}×${video.videoHeight}` : ''}). Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}. Barcodes: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available (QR codes still work)' }[barcodes.state]}`
     : '';
 }
 
@@ -610,7 +610,7 @@ function tick(now) {
   if (cameraOn) drawPreview(detected, snapshot);
   drawScreen(snapshot, now);
 
-  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes.state]);
+  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes.state, video.videoWidth]);
   if (events.length || key !== lastKey) {
     lastKey = key;
     refresh(events);
