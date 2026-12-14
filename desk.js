@@ -8,6 +8,8 @@
   const AIM_ENTER = (22 * Math.PI) / 180;
   const AIM_EXIT = (35 * Math.PI) / 180;
   const AIM_HOLD_MS = 600;
+  const PASS_ENTER = (130 * Math.PI) / 180;
+  const PASS_HOLD_MS = 800;
   const ANGLE_SMOOTHING = 0.35;
   const DEFAULT_ASPECT = 16 / 9;
   const DEFAULT_ANGLE = Math.PI / 2;
@@ -140,6 +142,7 @@
         aimSince: 0,
         aim: null,
         blockAim: null,
+        awaySince: null,
         request: null,
       }]));
     }
@@ -246,8 +249,8 @@
 
     face(id, key, now) {
       const s = this.state.get(id);
-      s.simAim = key && this.targetPos(key) ? key : null;
-      if (s.simAim) s.angle = this.angleToward(s, this.targetPos(s.simAim));
+      s.simAim = key === 'away' || (key && this.targetPos(key)) ? key : null;
+      if (s.simAim && s.simAim !== 'away') s.angle = this.angleToward(s, this.targetPos(s.simAim));
       this.updateAims(now);
       return this.updateRequests(now);
     }
@@ -255,7 +258,7 @@
     useCamera() {
       for (const s of this.state.values()) {
         if (!s.sim) continue;
-        Object.assign(s, { sim: false, simAim: null, lastSeen: -Infinity, x: null, y: null, u: null, v: null, zone: null, aim: null, aimCand: null, request: null });
+        Object.assign(s, { sim: false, simAim: null, lastSeen: -Infinity, x: null, y: null, u: null, v: null, zone: null, aim: null, aimCand: null, awaySince: null, request: null });
       }
       this.links.clear();
     }
@@ -283,12 +286,25 @@
     }
 
     aimCandidates(id) {
-      if (!this.canReceive(id) || this.busy(id)) return [];
-      return this.openRequesters().filter((r) => r !== id).map((r) => `p:${r}`);
+      if (this.busy(id)) return [];
+      const s = this.state.get(id);
+      if (this.canReceive(id)) {
+        return this.openRequesters().filter((r) => r !== id && !this.state.get(r).request.passed.has(id)).map((r) => `p:${r}`);
+      }
+      if (s.zone === 'feedback' && s.request && s.request.state === 'open') return this.offersTo(id).map((h) => `p:${h}`);
+      return [];
+    }
+
+    offersTo(asker) {
+      return this.inZone('interact').filter((h) => {
+        const hs = this.state.get(h);
+        return hs.aim === `p:${asker}` && !this.busy(h);
+      });
     }
 
     updateAims(now) {
-      for (const p of this.people) {
+      const order = [...this.people].sort((a, b) => (this.state.get(a.id).zone === 'feedback') - (this.state.get(b.id).zone === 'feedback'));
+      for (const p of order) {
         const s = this.state.get(p.id);
         if (!s.zone || s.x === null) {
           s.aim = null;
@@ -336,15 +352,55 @@
           events.push(this.event('fade', id, `${this.nameOf(id)}'s ripple faded. Nobody is free right now.`, now));
         }
       }
-      for (const helper of this.people.map((p) => p.id)) {
-        const h = this.state.get(helper);
-        if (!h.aim || !h.aim.startsWith('p:') || this.busy(helper) || h.blockAim === h.aim) continue;
-        const asker = h.aim.slice(2);
+      events.push(...this.updatePasses(now));
+      for (const asker of this.inZone('feedback')) {
         const a = this.state.get(asker);
-        if (!a.request || a.request.state !== 'open' || this.busy(asker)) continue;
-        a.request.state = 'talk';
-        this.links.set(asker, { helper, since: now });
-        events.push(this.event('talk', asker, `${this.nameOf(helper)} is open to help ${this.nameOf(asker)}. ${this.nameOf(asker)} can go talk to ${this.nameOf(helper)}.`, now, { with: helper }));
+        if (!a.request || a.request.state !== 'open') {
+          continue;
+        }
+        const offers = this.offersTo(asker);
+        for (const helper of offers) {
+          if (a.request.offered.has(helper)) continue;
+          a.request.offered.add(helper);
+          events.push(this.event('interest', asker, `${this.nameOf(helper)} is open to help ${this.nameOf(asker)}. ${this.nameOf(asker)}, turn toward ${this.nameOf(helper)} to accept.`, now, { with: helper }));
+        }
+        for (const helper of [...a.request.offered]) if (!offers.includes(helper)) a.request.offered.delete(helper);
+        const match = offers.find((helper) => a.aim === `p:${helper}` && !this.state.get(helper).blockAim);
+        if (match && !this.busy(asker)) {
+          a.request.state = 'talk';
+          this.links.set(asker, { helper: match, since: now });
+          events.push(this.event('talk', asker, `${this.nameOf(match)} and ${this.nameOf(asker)} both said yes. ${this.nameOf(asker)} can go talk to ${this.nameOf(match)}.`, now, { with: match }));
+        }
+      }
+      return events;
+    }
+
+    updatePasses(now) {
+      const events = [];
+      const reqs = this.openRequesters();
+      for (const helper of this.inZone('interact')) {
+        const h = this.state.get(helper);
+        const targets = reqs.filter((r) => r !== helper && !this.state.get(r).request.passed.has(helper));
+        let away = false;
+        if (targets.length && !this.busy(helper) && h.x !== null) {
+          away = h.sim
+            ? h.simAim === 'away'
+            : !h.axisMode && targets.every((r) => this.targetPos(`p:${r}`) && angleGap(h.angle, this.angleToward(h, this.targetPos(`p:${r}`))) > PASS_ENTER);
+        }
+        if (!away) {
+          h.awaySince = null;
+          continue;
+        }
+        if (h.awaySince === null) h.awaySince = now;
+        if (!h.sim && now - h.awaySince < PASS_HOLD_MS) continue;
+        for (const r of targets) {
+          const request = this.state.get(r).request;
+          request.passed.add(helper);
+          request.offered.delete(helper);
+        }
+        h.aim = null;
+        h.aimCand = null;
+        events.push(this.event('pass', targets[0], 'One helper is busy right now.', now, { quiet: true }));
       }
       return events;
     }
@@ -377,7 +433,9 @@
       s.zone = zone;
       s.candidate = null;
       s.since = now;
-      s.request = zone === 'feedback' ? { state: 'open', since: now } : null;
+      s.request = zone === 'feedback' ? { state: 'open', since: now, passed: new Set(), offered: new Set() } : null;
+      s.awaySince = null;
+      for (const other of this.state.values()) if (other.request) other.request.passed.delete(id);
       s.aim = null;
       s.aimCand = null;
       s.blockAim = null;
@@ -411,11 +469,18 @@
           : `${this.nameOf(link.id)} can come and talk`;
       }
       if (s.zone === 'feedback' && s.request) {
-        if (s.request.state === 'open') return 'Waiting for someone free…';
+        if (s.request.state === 'open') {
+          const offers = this.offersTo(id);
+          if (offers.length) return `${joinNames(offers.map((o) => this.nameOf(o)))} ${offers.length > 1 ? 'are' : 'is'} open to help. Turn toward ${offers.length > 1 ? 'one of them' : this.nameOf(offers[0])} to accept.`;
+          return this.resting(id) ? 'Nobody is free right now' : 'Waiting for someone free…';
+        }
         if (s.request.state === 'faded') return 'Nobody is free right now';
         return 'Request closed';
       }
       if (s.zone === 'interact') {
+        const mine = this.openRequesters().filter((o) => o !== id);
+        if (mine.length && mine.every((o) => this.state.get(o).request.passed.has(id))) return 'Passed. Nobody is told.';
+        if (s.aim && s.aim.startsWith('p:')) return `Waiting for ${this.nameOf(s.aim.slice(2))} to say yes`;
         const asking = this.openRequesters().filter((o) => o !== id);
         return asking.length ? `${joinNames(asking.map((o) => this.nameOf(o)))} could use feedback. Turn toward ${asking.length > 1 ? 'them' : this.nameOf(asking[0])} to help.` : 'Ready to help';
       }
@@ -423,10 +488,20 @@
       return '';
     }
 
+    resting(asker) {
+      const request = this.state.get(asker).request;
+      const helpers = this.inZone('interact').filter((h) => h !== asker && !this.busy(h));
+      return !!request && request.state === 'open' && helpers.length > 0 && helpers.every((h) => request.passed.has(h));
+    }
+
     questions() {
       return this.openRequesters()
         .filter((asker) => !this.busy(asker))
-        .map((asker) => ({ asker, helpers: this.inZone('interact').filter((h) => h !== asker && !this.busy(h)) }))
+        .map((asker) => ({
+          asker,
+          helpers: this.inZone('interact').filter((h) => h !== asker && !this.busy(h) && !this.state.get(asker).request.passed.has(h)),
+          offers: this.offersTo(asker),
+        }))
         .filter((q) => q.helpers.length);
     }
 
@@ -451,6 +526,7 @@
           hint: this.hintFor(p.id),
           request: s.request ? s.request.state : null,
           requestAge: s.request ? s.request.since : null,
+          resting: s.request ? this.resting(p.id) : false,
           link: link ? { with: this.nameOf(link.id), withId: link.id, role: link.role } : null,
           aim: s.aim,
           angle: s.sim && target ? this.angleToward(s, target) : s.angle,

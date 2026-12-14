@@ -31,12 +31,27 @@
     </section>
 
     <section>
+      <h2>CAMERA</h2>
+      <div class="camera-row">
+        <select id="cameraSelect" aria-label="Camera"></select>
+        <select id="rotateSelect" aria-label="Picture rotation">
+          <option value="0">Rotate 0°</option>
+          <option value="90">Rotate 90°</option>
+          <option value="180">Rotate 180°</option>
+          <option value="270">Rotate 270°</option>
+        </select>
+      </div>
+      <label class="sound"><input id="soundToggle" type="checkbox" checked> Sound</label>
+    </section>
+
+    <section>
       <h2>HOW IT WORKS</h2>
       <ul class="how">
         <li><b>Place</b> put your doll in a zone of your own sheet: <em>Focus</em>, <em>Interact</em> or <em>Feedback</em>.</li>
         <li><b>Ripple</b> Interact sends out green ripples, Feedback sends out orange ripples. Focus stays quiet.</li>
-        <li><b>Yes</b> if you are in Interact, turn your doll toward the person with the orange ripple. The screen shows "B can go talk to C".</li>
-        <li><b>Not now</b> do nothing, or move to Focus. The ripple fades by itself and the screen never shows who said no.</li>
+        <li><b>Offer</b> if you are in Interact, turn your doll toward the person with the orange ripple. A green dotted line shows your offer.</li>
+        <li><b>Accept</b> the person with the orange ripple turns their doll toward you. The screen shows "B can go talk to C".</li>
+        <li><b>Not now</b> turn your doll right around, or move to Focus. Nobody is told who passed. The ripple fades by itself.</li>
         <li><b>Close</b> press Close on the screen, or move your doll to another zone.</li>
       </ul>
     </section>
@@ -63,6 +78,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
   <script src="scanner.js"></script>
+  <script src="camera.js"></script>
+  <script src="sound.js"></script>
   <script src="desk.js"></script>
   <script src="app.js"></script>
 </body>

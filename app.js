@@ -33,10 +33,13 @@ let banner = { text: '', kind: '', at: -Infinity };
 const seatX = (index) => (W / board.people.length) * (index + 0.5);
 const zoneColor = (zone, fallback = '#4b5563') => (zone ? ZONES[zone].color : fallback);
 
+let cameraConfig = DeskCamera.settings();
+
 function setOverlaySize(width, height) {
   overlay.width = width;
   overlay.height = height;
-  board.aspect = width / height;
+  const turned = DeskCamera.orient({ x: 0, y: 0, angle: 0 }, cameraConfig, width, height);
+  board.aspect = turned.width / turned.height;
 }
 setOverlaySize(1600, 900);
 
@@ -67,6 +70,14 @@ function renderClosers(snapshot) {
 }
 
 function say(event) {
+  if (event.quiet) {
+    const li = document.createElement('li');
+    li.textContent = event.text;
+    logList.prepend(li);
+    return;
+  }
+  DeskSound.play(event.kind);
+  addBursts(event, performance.now());
   banner = { text: event.text, kind: event.kind, at: performance.now() };
   const li = document.createElement('li');
   li.textContent = event.text;
@@ -107,28 +118,16 @@ function renderSim(snapshot) {
     const select = document.createElement('select');
     select.setAttribute('aria-label', `Who ${p.name} turns toward`);
     select.disabled = !board.aimCandidates(p.id).length;
+    const canPass = p.zone === 'interact' && board.openRequesters().some((r) => r !== p.id);
+    select.disabled = !board.aimCandidates(p.id).length && !canPass;
     select.innerHTML = '<option value="">Turned toward: nobody</option>'
-      + board.aimCandidates(p.id).map((key) => `<option value="${key}">Turned toward: ${board.nameOf(key.slice(2))}</option>`).join('');
-    select.value = p.aim || '';
+      + board.aimCandidates(p.id).map((key) => `<option value="${key}">Turned toward: ${board.nameOf(key.slice(2))}</option>`).join('')
+      + (canPass ? '<option value="away">Turned right around (pass)</option>' : '');
+    select.value = p.aim || (board.state.get(p.id).simAim === 'away' ? 'away' : '');
     select.addEventListener('change', () => refresh(board.face(p.id, select.value || null, performance.now())));
     row.appendChild(select);
     sim.appendChild(row);
   }
-}
-
-async function openCamera() {
-  const steps = [[2560, 1440], [1920, 1080], [1280, 720], [640, 480]];
-  for (const [width, height] of steps) {
-    try {
-      return await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30 } },
-        audio: false,
-      });
-    } catch (error) {
-      if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(error.name)) throw error;
-    }
-  }
-  return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
 }
 
 function begin() {
@@ -141,9 +140,11 @@ function begin() {
 }
 
 document.getElementById('startButton').addEventListener('click', async () => {
+  DeskSound.start();
   startMessage.textContent = 'Opening camera…';
   try {
-    video.srcObject = await openCamera();
+    cameraConfig = DeskCamera.settings();
+    video.srcObject = await DeskCamera.open(cameraConfig);
     cameraOn = true;
   } catch (error) {
     console.error('Unable to access webcam:', error);
@@ -155,7 +156,10 @@ document.getElementById('startButton').addEventListener('click', async () => {
   begin();
 });
 
-document.getElementById('demoButton').addEventListener('click', begin);
+document.getElementById('demoButton').addEventListener('click', () => {
+  DeskSound.start();
+  begin();
+});
 
 video.addEventListener('loadedmetadata', () => {
   setOverlaySize(video.videoWidth, video.videoHeight);
@@ -226,44 +230,165 @@ function wrap(text, maxWidth) {
   return lines;
 }
 
-function rings(x, y, color, now, period, maxRadius, count = 4, startRadius = 60) {
-  for (let k = 0; k < count; k++) {
-    const phase = (now / period + k / count) % 1;
-    ctx.globalAlpha = (1 - phase) * 0.55;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4 * (1 - phase) + 1;
+const dust = Array.from({ length: 46 }, (_, i) => ({
+  x: ((i * 7919) % 1000) / 1000,
+  y: ((i * 104729) % 1000) / 1000,
+  r: 0.8 + ((i * 31) % 10) / 10,
+  s: 0.15 + ((i * 17) % 10) / 40,
+}));
+const seatColors = new Map();
+const bursts = [];
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function easeColor(id, target) {
+  const goal = hexToRgb(target);
+  const now = seatColors.get(id) || goal;
+  const next = now.map((v, i) => v + (goal[i] - v) * 0.12);
+  seatColors.set(id, next);
+  return `rgb(${next.map(Math.round).join(',')})`;
+}
+
+function rgba(hex, alpha) {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function drawBackground(now) {
+  const bg = ctx.createRadialGradient(W / 2, H * 0.42, 60, W / 2, H * 0.42, W * 0.7);
+  bg.addColorStop(0, '#111a2b');
+  bg.addColorStop(0.6, '#0a0e17');
+  bg.addColorStop(1, '#06080d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  for (const d of dust) {
+    const y = (d.y - ((now / 1000) * d.s * 0.02)) % 1;
+    ctx.globalAlpha = 0.1 + 0.08 * Math.sin(now / 1500 + d.x * 12);
+    ctx.fillStyle = '#9fb4d8';
     ctx.beginPath();
-    ctx.arc(x, y, startRadius + phase * (maxRadius - startRadius), 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(d.x * W, (y < 0 ? y + 1 : y) * H, d.r, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.globalAlpha = 1;
 }
 
+function waveRing(x, y, radius, now, wobble) {
+  ctx.beginPath();
+  const steps = 72;
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const r = radius + wobble * Math.sin(a * 6 + now / 260) * Math.min(1, radius / 120);
+    const px = x + Math.cos(a) * r;
+    const py = y + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function rings(x, y, color, now, period, maxRadius, count = 4, startRadius = 60, strength = 1) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 16;
+  for (let k = 0; k < count; k++) {
+    const phase = (now / period + k / count) % 1;
+    const radius = startRadius + phase * (maxRadius - startRadius);
+    ctx.globalAlpha = (1 - phase) * 0.6 * strength;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4 * (1 - phase) + 1;
+    waveRing(x, y, radius, now + k * 400, 3 * (1 - phase));
+    ctx.stroke();
+  }
+  const glow = ctx.createRadialGradient(x, y, startRadius * 0.4, x, y, Math.min(maxRadius, startRadius + 160));
+  glow.addColorStop(0, rgba(color, 0.2 * strength));
+  glow.addColorStop(1, rgba(color, 0));
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, Math.min(maxRadius, startRadius + 160), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBursts(now) {
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const b = bursts[i];
+    const t = (now - b.at) / b.ms;
+    if (t >= 1) {
+      bursts.splice(i, 1);
+      continue;
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.shadowColor = b.color;
+    ctx.shadowBlur = 24;
+    for (let k = 0; k < 2; k++) {
+      const tt = Math.max(0, t - k * 0.12);
+      ctx.globalAlpha = (1 - tt) * 0.8;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 8 * (1 - tt) + 1;
+      ctx.beginPath();
+      ctx.arc(b.x, SEAT_Y, 40 + tt * b.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function addBursts(event, now) {
+  const seat = (id) => seatX(board.indexOf(id));
+  if (event.kind === 'talk') {
+    bursts.push({ x: (seat(event.id) + seat(event.with)) / 2, color: '#ffffff', at: now, ms: 1600, radius: 320 });
+  } else if (event.id && ['move', 'ask', 'offer', 'leave'].includes(event.kind)) {
+    const color = event.to ? zoneColor(event.to) : '#6b7380';
+    bursts.push({ x: seat(event.id), color, at: now, ms: 1100, radius: 200 });
+  } else if (event.kind === 'interest') {
+    bursts.push({ x: seat(event.with), color: GREEN, at: now, ms: 900, radius: 120 });
+  }
+}
+
 function drawSeat(p, index, now) {
   const x = seatX(index);
-  const color = zoneColor(p.zone);
+  const target = p.link ? GREEN : p.zone ? ZONES[p.zone].color : '#4b5563';
+  const color = easeColor(p.id, target);
+  const rest = p.resting ? 0.35 : 1;
   if (p.link) {
-    rings(x, SEAT_Y, GREEN, now, 3000, 130, 2);
+    rings(x, SEAT_Y, GREEN, now, 3000, 140, 2, 60);
   } else if (p.zone === 'interact') {
     rings(x, SEAT_Y, GREEN, now, 2600, 420);
   } else if (p.zone === 'feedback' && p.request === 'open') {
-    rings(x, SEAT_Y, ORANGE, now, 1900, 440);
-  } else if (p.zone === 'focus') {
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.35;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(x, SEAT_Y, 78, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
+    rings(x, SEAT_Y, ORANGE, now, p.resting ? 4200 : 1900, 440, 4, 60, rest);
   }
 
-  ctx.fillStyle = p.zone ? p.color : '#2a2f38';
+  const breath = 1 + (p.zone && !p.link ? 0.025 * Math.sin(now / (p.zone === 'focus' ? 1800 : 700) + index) : 0);
+  const radius = 54 * breath;
+  if (p.zone === 'focus') {
+    ctx.strokeStyle = rgba(ZONES.focus.color, 0.35);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, SEAT_Y, 80, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.save();
+  ctx.shadowColor = p.zone ? color : 'transparent';
+  ctx.shadowBlur = p.zone ? 30 : 0;
+  const fill = ctx.createRadialGradient(x - 16, SEAT_Y - 18, 6, x, SEAT_Y, radius);
+  fill.addColorStop(0, p.zone ? '#ffffff' : '#3a414d');
+  fill.addColorStop(0.25, p.zone ? p.color : '#2a2f38');
+  fill.addColorStop(1, p.zone ? p.color : '#1c2027');
+  ctx.fillStyle = fill;
   ctx.beginPath();
-  ctx.arc(x, SEAT_Y, 54, 0, Math.PI * 2);
+  ctx.arc(x, SEAT_Y, radius, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = p.link ? GREEN : color;
+  ctx.restore();
+  ctx.strokeStyle = color;
   ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(x, SEAT_Y, radius + 1, 0, Math.PI * 2);
   ctx.stroke();
   ctx.fillStyle = '#0b0e14';
   ctx.font = `700 52px ${FONT}`;
@@ -271,27 +396,72 @@ function drawSeat(p, index, now) {
   ctx.textBaseline = 'middle';
   ctx.fillText(p.name, x, SEAT_Y + 2);
 
-  ctx.fillStyle = p.link ? GREEN : p.zone ? color : '#6b7380';
+  ctx.fillStyle = color;
   ctx.font = `700 32px ${FONT}`;
   ctx.fillText(p.zone ? `${p.name} in ${ZONES[p.zone].name}` : `${p.name} · ${p.status}`, x, SEAT_Y + 112);
 
   ctx.fillStyle = '#9aa4b2';
   ctx.font = `400 19px ${FONT}`;
   wrap(p.hint || '', 340).forEach((line, i) => ctx.fillText(line, x, SEAT_Y + 150 + i * 26));
+}
 
-  const chipW = 92;
-  ZONE_ORDER.forEach((zone, i) => {
-    const cx = x + (i - 1) * (chipW + 8);
-    const cy = SEAT_Y + 235;
-    const active = p.zone === zone;
-    ctx.fillStyle = active ? ZONES[zone].color : 'rgba(255,255,255,0.06)';
+function drawOffers(snapshot, now) {
+  const byId = new Map(snapshot.people.map((p) => [p.id, p]));
+  for (const p of snapshot.people) {
+    if (p.link || !p.aim || !p.aim.startsWith('p:')) continue;
+    const other = byId.get(p.aim.slice(2));
+    const x1 = seatX(board.indexOf(p.id));
+    const x2 = seatX(board.indexOf(other.id));
+    const dir = Math.sign(x2 - x1);
+    const from = x1 + dir * 70;
+    const to = x2 - dir * 70;
+    const color = p.zone === 'interact' ? GREEN : ORANGE;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 18;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.setLineDash([2, 16]);
+    ctx.lineDashOffset = -(now / 25) * dir;
     ctx.beginPath();
-    ctx.roundRect(cx - chipW / 2, cy - 15, chipW, 30, 15);
+    ctx.moveTo(from, SEAT_Y);
+    ctx.lineTo(to, SEAT_Y);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(to + dir * 6, SEAT_Y);
+    ctx.lineTo(to - dir * 12, SEAT_Y - 10);
+    ctx.lineTo(to - dir * 12, SEAT_Y + 10);
+    ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = active ? '#0b0e14' : '#6b7380';
-    ctx.font = `${active ? 700 : 500} 14px ${FONT}`;
-    ctx.fillText(ZONES[zone].name, cx, cy + 1);
-  });
+  }
+}
+
+function pill(label, x, y, border, now) {
+  ctx.font = `700 26px ${FONT}`;
+  const width = ctx.measureText(label).width + 48;
+  ctx.save();
+  ctx.shadowColor = border;
+  ctx.shadowBlur = 20 + 6 * Math.sin(now / 400);
+  const fill = ctx.createLinearGradient(x, y - 24, x, y + 24);
+  fill.addColorStop(0, 'rgba(30,38,54,0.96)');
+  fill.addColorStop(1, 'rgba(12,16,24,0.96)');
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x - width / 2, y - 24, width, 48, 24);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x, y + 1);
 }
 
 function drawLink(link, snapshot, now) {
@@ -303,40 +473,35 @@ function drawLink(link, snapshot, now) {
   const mx = (x1 + x2) / 2;
   const my = SEAT_Y - lift;
   ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
   ctx.shadowColor = GREEN;
-  ctx.shadowBlur = 24;
-  ctx.strokeStyle = '#ffffff';
+  ctx.shadowBlur = 28;
+  const line = ctx.createLinearGradient(x1, 0, x2, 0);
+  line.addColorStop(0, ORANGE);
+  line.addColorStop(0.5, '#ffffff');
+  line.addColorStop(1, GREEN);
+  ctx.strokeStyle = line;
   ctx.lineWidth = 6;
   ctx.beginPath();
   ctx.moveTo(x1, SEAT_Y);
   ctx.quadraticCurveTo(mx, my - lift, x2, SEAT_Y);
   ctx.stroke();
   ctx.restore();
-  rings((x1 + x2) / 2, SEAT_Y, '#ffffff', now, 2400, 150, 3, 14);
-  for (let k = 0; k < 3; k++) {
-    const t = ((now / 1800) + k / 3) % 1;
+  rings(mx, SEAT_Y, '#ffffff', now, 2400, 150, 3, 14);
+  for (let k = 0; k < 4; k++) {
+    const t = ((now / 1800) + k / 4) % 1;
     const px = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * mx + t * t * x2;
     const py = (1 - t) * (1 - t) * SEAT_Y + 2 * (1 - t) * t * (my - lift) + t * t * SEAT_Y;
-    ctx.fillStyle = GREEN;
+    ctx.save();
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(px, py, 7, 0, Math.PI * 2);
+    ctx.arc(px, py, 6, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   }
-  const label = `${board.nameOf(link.asker)} can go talk to ${board.nameOf(link.helper)}`;
-  ctx.font = `700 26px ${FONT}`;
-  const width = ctx.measureText(label).width + 40;
-  const ly = SEAT_Y - lift - lift / 2 - 18;
-  ctx.fillStyle = 'rgba(11,14,20,0.92)';
-  ctx.strokeStyle = GREEN;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(mx - width / 2, ly - 22, width, 44, 22);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, mx, ly + 1);
+  pill(`${board.nameOf(link.asker)} can go talk to ${board.nameOf(link.helper)}`, mx, SEAT_Y - lift - lift / 2 - 18, GREEN, now);
 }
 
 function drawMeeting(question, now) {
@@ -347,36 +512,27 @@ function drawMeeting(question, now) {
   for (const h of question.helpers) {
     const xh = seatX(board.indexOf(h));
     const m = (xr + xh) / 2;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     for (let k = 0; k < 5; k++) {
       const t = (now / 1800 + k / 5) % 1;
       ctx.globalAlpha = 0.9 * Math.sin(Math.PI * t);
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = ORANGE;
       ctx.fillStyle = ORANGE;
       ctx.beginPath();
       ctx.arc(xr + (m - xr) * t, SEAT_Y, 7, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowColor = GREEN;
       ctx.fillStyle = GREEN;
       ctx.beginPath();
       ctx.arc(xh + (m - xh) * t, SEAT_Y, 7, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
     rings(m, SEAT_Y, '#ffffff', now, 1800, 90, 2, 12);
   }
-  const label = `Can ${joinList(names)} talk with ${board.nameOf(question.asker)}?`;
-  ctx.font = `700 26px ${FONT}`;
-  const width = ctx.measureText(label).width + 44;
-  const y = SEAT_Y - 125;
-  ctx.fillStyle = 'rgba(11,14,20,0.92)';
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(mid - width / 2, y - 24, width, 48, 24);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, mid, y + 1);
+  pill(`Can ${joinList(names)} talk with ${board.nameOf(question.asker)}?`, mid, SEAT_Y - 125, '#ffffff', now);
 }
 
 function joinList(names) {
@@ -384,8 +540,7 @@ function joinList(names) {
 }
 
 function drawScreen(snapshot, now) {
-  ctx.fillStyle = '#0b0e14';
-  ctx.fillRect(0, 0, W, H);
+  drawBackground(now);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#e8ecf0';
@@ -394,16 +549,12 @@ function drawScreen(snapshot, now) {
   ctx.fillStyle = '#6b7380';
   ctx.font = `500 16px ${FONT}`;
   ctx.fillText('DESK RIPPLE', 40, 72);
-  ctx.textAlign = 'right';
-  ZONE_ORDER.slice().reverse().forEach((zone, i) => {
-    ctx.fillStyle = ZONES[zone].color;
-    ctx.font = `600 16px ${FONT}`;
-    ctx.fillText(`● ${ZONES[zone].name}`, W - 40 - i * 120, 52);
-  });
 
   snapshot.links.forEach((link) => drawLink(link, snapshot, now));
+  drawOffers(snapshot, now);
   snapshot.people.forEach((p, i) => drawSeat(p, i, now));
   snapshot.questions.forEach((q) => drawMeeting(q, now));
+  drawBursts(now);
 
   if (snapshot.people.every((p) => !p.zone)) {
     ctx.textAlign = 'center';
@@ -420,8 +571,8 @@ function drawScreen(snapshot, now) {
     const lines = wrap(banner.text, width - 56);
     const height = 20 + lines.length * 36;
     const top = H - 105 - height / 2;
-    ctx.fillStyle = 'rgba(21,24,29,0.95)';
-    ctx.strokeStyle = banner.kind === 'talk' ? GREEN : banner.kind === 'ask' ? ORANGE : '#3a4250';
+    ctx.fillStyle = 'rgba(21,24,29,0.92)';
+    ctx.strokeStyle = banner.kind === 'talk' || banner.kind === 'interest' ? GREEN : banner.kind === 'ask' ? ORANGE : '#3a4250';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(W / 2 - width / 2, top, width, height, 18);
@@ -448,10 +599,9 @@ function tick(now) {
       const parsed = DeskSignals.parseCode(code.data);
       if (!parsed) continue;
       const c = qrCenterOf(code.location);
-      const x = (c.x / overlay.width) * 100;
-      const y = (c.y / overlay.height) * 100;
-      if (parsed.kind === 'corner') corners.push({ paper: parsed.paper, corner: parsed.corner, x, y });
-      else dolls.push({ id: parsed.id, x, y, angle: code.angle, axis: code.axis });
+      const o = DeskCamera.orient({ x: (c.x / overlay.width) * 100, y: (c.y / overlay.height) * 100, angle: code.angle }, cameraConfig, overlay.width, overlay.height);
+      if (parsed.kind === 'corner') corners.push({ paper: parsed.paper, corner: parsed.corner, x: o.x, y: o.y });
+      else dolls.push({ id: parsed.id, x: o.x, y: o.y, angle: o.angle, axis: code.axis });
       detected.push({ parsed, location: code.location });
     }
   }
@@ -460,7 +610,7 @@ function tick(now) {
   if (cameraOn) drawPreview(detected, snapshot);
   drawScreen(snapshot, now);
 
-  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request]), snapshot.papers, barcodes.state]);
+  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes.state]);
   if (events.length || key !== lastKey) {
     lastKey = key;
     refresh(events);
@@ -469,3 +619,36 @@ function tick(now) {
 }
 
 refresh([]);
+
+const cameraSelect = document.getElementById('cameraSelect');
+const rotateSelect = document.getElementById('rotateSelect');
+const previewBox = document.getElementById('preview');
+
+async function fillCameras() {
+  const cameras = await DeskCamera.list();
+  cameraSelect.innerHTML = '<option value="">Default camera</option>'
+    + cameras.map((c) => `<option value="${c.id}">${c.label}</option>`).join('');
+  cameraSelect.value = DeskCamera.settings().deviceId;
+}
+
+function applyRotation() {
+  previewBox.classList.toggle('turned', cameraConfig.rotate === 180);
+  if (video.videoWidth) setOverlaySize(video.videoWidth, video.videoHeight);
+}
+
+cameraSelect.addEventListener('change', async () => {
+  DeskCamera.remember({ deviceId: cameraSelect.value });
+  if (!cameraOn) return;
+  video.srcObject.getTracks().forEach((track) => track.stop());
+  cameraConfig = DeskCamera.settings();
+  video.srcObject = await DeskCamera.open(cameraConfig);
+});
+rotateSelect.addEventListener('change', () => {
+  DeskCamera.remember({ rotate: Number(rotateSelect.value) });
+  cameraConfig = DeskCamera.settings();
+  applyRotation();
+});
+document.getElementById('soundToggle').addEventListener('change', (event) => DeskSound.enable(event.target.checked));
+rotateSelect.value = String(cameraConfig.rotate);
+applyRotation();
+fillCameras();
