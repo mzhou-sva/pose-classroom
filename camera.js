@@ -17,7 +17,7 @@
       focus: null,
     },
     usb: {
-      match: /usb|webcam|1080/i,
+      match: /usb|uvc|webcam|1080/i,
       resolutions: [[1920, 1080], [1280, 720], [640, 480]],
       frameRate: 30,
       focus: 'continuous',

@@ -15,11 +15,12 @@ const startScreen = document.getElementById('start');
 const startMessage = document.getElementById('startMessage');
 
 const board = new DeskBoard();
-const scanner = new QRScanner();
-const barcodes = new BarcodeScanner();
-const poseScanner = new PoseScanner();
-const poseEngine = new PoseSignals.PoseEngine(board.people.map((p) => p.id));
-let mode = 'dolls';
+let mode = document.body.dataset.mode === 'pose' ? 'pose' : 'dolls';
+const scanner = mode === 'dolls' ? new QRScanner() : null;
+const qrDetector = mode === 'dolls' ? new QRDetector() : null;
+const barcodes = mode === 'dolls' ? new BarcodeScanner() : null;
+const poseScanner = mode === 'pose' ? new PoseScanner() : null;
+const poseEngine = mode === 'pose' ? new PoseSignals.PoseEngine(board.people.map((p) => p.id)) : null;
 let calibrating = false;
 const LOG_LIMIT = 8;
 const BANNER_MS = 7000;
@@ -37,7 +38,8 @@ let banner = { text: '', kind: '', at: -Infinity };
 const seatX = (index) => (W / board.people.length) * (index + 0.5);
 const zoneColor = (zone, fallback = '#4b5563') => (zone ? ZONES[zone].color : fallback);
 
-let cameraConfig = DeskCamera.settings();
+const loadConfig = () => ({ ...DeskCamera.settings(), ...(mode === 'pose' ? { rotate: 0 } : {}) });
+let cameraConfig = loadConfig();
 
 function setOverlaySize(width, height) {
   overlay.width = width;
@@ -62,7 +64,7 @@ function renderPeople(snapshot) {
       ? `Body posture mode. Pose model: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available' }[poseScanner.state]}. People tracked: ${snapshot.people.filter((p) => p.zone).length}`
       : '';
   } else papersLine.textContent = cameraOn
-    ? `${DeskCamera.active().label || 'Camera'} (${DeskCamera.active().profile}${video.videoWidth ? `, ${video.videoWidth}×${video.videoHeight}` : ''}). Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}. Barcodes: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available (QR codes still work)' }[barcodes.state]}`
+    ? `${DeskCamera.active().label || 'Camera'} (${DeskCamera.active().profile}${video.videoWidth ? `, ${video.videoWidth}×${video.videoHeight}` : ''}). Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}. Barcodes: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available (QR codes still work)' }[barcodes.state]}. QR reader: ${{ idle: 'off', loading: 'loading…', ready: 'fast', failed: 'basic (slower, needs bigger codes)' }[qrDetector.state]}`
     : '';
 }
 
@@ -101,7 +103,9 @@ function refresh(events) {
   renderSim(snapshot);
 }
 
-const SIM_ZONES = [['focus', 'Focus'], ['interact', 'Interact'], ['feedback', 'Feedback']];
+const SIM_ZONES = mode === 'pose'
+  ? [['focus', 'Looking down'], ['interact', 'Head up'], ['feedback', 'Hand raised']]
+  : [['focus', 'Focus'], ['interact', 'Interact'], ['feedback', 'Feedback']];
 
 function renderSim(snapshot) {
   sim.innerHTML = '';
@@ -152,7 +156,7 @@ async function startCamera(chosen) {
   DeskSound.start();
   startMessage.textContent = 'Opening camera…';
   try {
-    cameraConfig = DeskCamera.settings();
+    cameraConfig = loadConfig();
     video.srcObject = await DeskCamera.open(cameraConfig);
     cameraOn = true;
   } catch (error) {
@@ -169,8 +173,7 @@ async function startCamera(chosen) {
   begin();
 }
 
-document.getElementById('startButton').addEventListener('click', () => startCamera('dolls'));
-document.getElementById('poseButton').addEventListener('click', () => startCamera('pose'));
+document.getElementById('startButton').addEventListener('click', () => startCamera(mode));
 
 document.getElementById('demoButton').addEventListener('click', () => {
   DeskSound.start();
@@ -179,10 +182,11 @@ document.getElementById('demoButton').addEventListener('click', () => {
 
 video.addEventListener('loadedmetadata', () => {
   setOverlaySize(video.videoWidth, video.videoHeight);
-  scanner.reset(video.videoWidth, video.videoHeight);
   if (mode === 'dolls') {
+    scanner.reset(video.videoWidth, video.videoHeight);
     barcodes.reset(video.videoWidth, video.videoHeight);
     barcodes.start();
+    qrDetector.start();
   }
 });
 
@@ -652,8 +656,10 @@ function tick(now) {
   const detected = [];
   if (mode === 'dolls' && cameraOn && video.readyState === video.HAVE_ENOUGH_DATA) {
     barcodes.update(video, now);
+    qrDetector.update(video, now);
+    const qrCodes = qrDetector.state === 'ready' ? qrDetector.current(now) : qrDetector.state === 'failed' ? scanner.scan(video) : [];
     const seen = [
-      ...scanner.scan(video).map((code) => ({ ...code, angle: qrFacingOf(code.location), axis: false })),
+      ...qrCodes.map((code) => ({ ...code, angle: qrFacingOf(code.location), axis: false })),
       ...barcodes.current(now).map((code) => ({ ...code, angle: code.axis, axis: true })),
     ];
     for (const code of seen) {
@@ -681,7 +687,7 @@ function tick(now) {
   }
   drawScreen(snapshot, now);
 
-  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes.state, video.videoWidth, poseScanner.state]);
+  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes ? barcodes.state : '', qrDetector ? qrDetector.state : '', video.videoWidth, poseScanner ? poseScanner.state : '']);
   if (events.length || key !== lastKey) {
     lastKey = key;
     refresh(events);
@@ -711,20 +717,21 @@ cameraSelect.addEventListener('change', async () => {
   DeskCamera.remember({ deviceId: cameraSelect.value });
   if (!cameraOn) return;
   video.srcObject.getTracks().forEach((track) => track.stop());
-  cameraConfig = DeskCamera.settings();
+  cameraConfig = loadConfig();
   video.srcObject = await DeskCamera.open(cameraConfig);
 });
-rotateSelect.addEventListener('change', () => {
+if (rotateSelect) rotateSelect.addEventListener('change', () => {
   DeskCamera.remember({ rotate: Number(rotateSelect.value) });
-  cameraConfig = DeskCamera.settings();
+  cameraConfig = loadConfig();
   applyRotation();
 });
 document.getElementById('soundToggle').addEventListener('change', (event) => DeskSound.enable(event.target.checked));
-rotateSelect.value = String(cameraConfig.rotate);
+if (rotateSelect) rotateSelect.value = String(cameraConfig.rotate);
 applyRotation();
 fillCameras();
 
-document.getElementById('calibrateButton').addEventListener('click', () => {
+const calibrateButton = document.getElementById('calibrateButton');
+if (calibrateButton) calibrateButton.addEventListener('click', () => {
   if (mode !== 'pose' || !cameraOn) return;
   calibrating = true;
   poseEngine.startCalibration(performance.now());

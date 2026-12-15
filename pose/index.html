@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Studio Signals | Body Posture</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body data-mode="pose" class="pose-page">
+  <main id="screen">
+    <canvas id="board" width="1280" height="720"></canvas>
+    <div id="closers" class="closers"></div>
+  </main>
+
+  <aside id="panel">
+    <h1>Desk Ripple <small>Studio Signals on a real desk</small></h1>
+
+    <section>
+      <h2>CAMERA VIEW</h2>
+      <div id="preview" class="preview">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <p id="previewEmpty">No camera. Use the buttons below.</p>
+      </div>
+      <p id="papers" class="papers"></p>
+    </section>
+
+    <section>
+      <h2>STATUS</h2>
+      <ul id="people" class="people"></ul>
+    </section>
+
+    <section>
+      <h2>CAMERA</h2>
+      <div class="camera-row single">
+        <select id="cameraSelect" aria-label="Camera"></select>
+      </div>
+      <button id="calibrateButton" type="button">Calibrate posture (15 s)</button>
+      <label class="sound"><input id="soundToggle" type="checkbox" checked> Sound</label>
+    </section>
+
+    <section>
+      <h2>BODY POSTURE</h2>
+      <ul class="how">
+        <li><b>Focus</b> look down at your work and stay fairly still.</li>
+        <li><b>Interact</b> sit upright with your head up and your hands down.</li>
+        <li><b>Feedback</b> raise a hand for a second.</li>
+        <li><b>Offer / accept</b> turn your face toward the other person.</li>
+        <li><b>Not now</b> turn your face away from them, or look down.</li>
+        <li>Left to right in the picture is A, B, C. Sit still while the model loads.</li>
+      </ul>
+    </section>
+
+        <section>
+      <h2>NO CAMERA? SET POSTURES BY HAND</h2>
+      <div id="sim" class="sim"></div>
+    </section>
+
+    <section>
+      <h2>WHAT HAPPENED</h2>
+      <ol id="log" class="log"></ol>
+    </section>
+  </aside>
+
+  <div id="start">
+    <h2>Desk Ripple</h2>
+    <p>Three students, one camera, one big screen.<br>Your body posture shows how you are right now. No dolls, no sheets.</p>
+    <button id="startButton" type="button">[ Open camera ]</button>
+    <button id="demoButton" type="button" class="ghost">[ Try the demo without a camera ]</button>
+    <p id="startMessage"></p>
+    <p class="codes">Left to right in the picture is A, B, C. Everything runs in your browser; nothing is recorded or uploaded.</p>
+  </div>
+
+  <script src="../camera.js"></script>
+  <script src="../sound.js"></script>
+  <script src="../pose.js"></script>
+  <script src="../posescanner.js"></script>
+  <script src="../desk.js"></script>
+  <script src="../app.js"></script>
+</body>
+</html>

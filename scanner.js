@@ -160,13 +160,57 @@
   }
 
   const BARCODE_MODULE = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/es/ponyfill.min.js';
-  const BARCODE_WIDTH = 1280;
+  const BARCODE_WIDTH = 1920;
   const BARCODE_STEPS = [0, 30, 60, 90, 120, 150];
   const BARCODE_KEEP_MS = 1200;
 
   function topEdgeAngle(points) {
     const [a, b, c, d] = points;
     return Math.atan2((a.y + b.y) / 2 - (d.y + c.y) / 2, (a.x + b.x) / 2 - (d.x + c.x) / 2);
+  }
+
+  const QR_KEEP_MS = 300;
+
+  class QRDetector {
+    constructor() {
+      this.detector = null;
+      this.state = 'idle';
+      this.busy = false;
+      this.found = [];
+      this.foundAt = -Infinity;
+    }
+
+    async start() {
+      if (this.state !== 'idle') return;
+      this.state = 'loading';
+      try {
+        const { BarcodeDetector } = await import(BARCODE_MODULE);
+        this.detector = new BarcodeDetector({ formats: ['qr_code'] });
+        this.state = 'ready';
+      } catch (error) {
+        console.error('Fast QR reader could not be loaded:', error);
+        this.state = 'failed';
+      }
+    }
+
+    update(source, now) {
+      if (this.state !== 'ready' || this.busy) return;
+      this.busy = true;
+      this.detector.detect(source)
+        .then((codes) => {
+          this.found = codes.map((code) => {
+            const [a, b, c, d] = code.cornerPoints;
+            return { data: code.rawValue, location: { topLeftCorner: a, topRightCorner: b, bottomRightCorner: c, bottomLeftCorner: d } };
+          });
+          this.foundAt = now;
+        })
+        .catch((error) => console.error('QR scan failed:', error))
+        .finally(() => { this.busy = false; });
+    }
+
+    current(now) {
+      return now - this.foundAt < QR_KEEP_MS ? this.found : [];
+    }
   }
 
   class BarcodeScanner {
@@ -274,6 +318,7 @@
   }
 
   global.QRScanner = QRScanner;
+  global.QRDetector = QRDetector;
   global.BarcodeScanner = BarcodeScanner;
   global.qrFacingOf = facingOf;
   global.qrCenterOf = centerOf;
