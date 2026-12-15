@@ -17,6 +17,10 @@ const startMessage = document.getElementById('startMessage');
 const board = new DeskBoard();
 const scanner = new QRScanner();
 const barcodes = new BarcodeScanner();
+const poseScanner = new PoseScanner();
+const poseEngine = new PoseSignals.PoseEngine(board.people.map((p) => p.id));
+let mode = 'dolls';
+let calibrating = false;
 const LOG_LIMIT = 8;
 const BANNER_MS = 7000;
 const W = boardCanvas.width;
@@ -53,7 +57,11 @@ function renderPeople(snapshot) {
     li.innerHTML = `<div class="avatar" style="background:${p.color}">${p.name}</div><div><div class="status">${p.status}</div><div class="detail">${p.hint || (p.pending ? `Moving to ${ZONES[p.pending].name}…` : '')}</div></div>`;
     peopleList.appendChild(li);
   }
-  papersLine.textContent = cameraOn
+  if (mode === 'pose') {
+    papersLine.textContent = cameraOn
+      ? `Body posture mode. Pose model: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available' }[poseScanner.state]}. People tracked: ${snapshot.people.filter((p) => p.zone).length}`
+      : '';
+  } else papersLine.textContent = cameraOn
     ? `${DeskCamera.active().label || 'Camera'} (${DeskCamera.active().profile}${video.videoWidth ? `, ${video.videoWidth}×${video.videoHeight}` : ''}). Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}. Barcodes: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available (QR codes still work)' }[barcodes.state]}`
     : '';
 }
@@ -139,7 +147,8 @@ function begin() {
   }
 }
 
-document.getElementById('startButton').addEventListener('click', async () => {
+async function startCamera(chosen) {
+  mode = chosen;
   DeskSound.start();
   startMessage.textContent = 'Opening camera…';
   try {
@@ -151,10 +160,17 @@ document.getElementById('startButton').addEventListener('click', async () => {
     startMessage.textContent = 'Could not open the camera. Allow camera access (needs http://localhost or HTTPS), or try the demo without a camera.';
     return;
   }
-  board.useCamera();
+  if (mode === 'pose') {
+    board.usePose();
+    poseScanner.start();
+    document.body.classList.add('pose');
+  } else board.useCamera();
   document.body.classList.add('camera');
   begin();
-});
+}
+
+document.getElementById('startButton').addEventListener('click', () => startCamera('dolls'));
+document.getElementById('poseButton').addEventListener('click', () => startCamera('pose'));
 
 document.getElementById('demoButton').addEventListener('click', () => {
   DeskSound.start();
@@ -164,8 +180,10 @@ document.getElementById('demoButton').addEventListener('click', () => {
 video.addEventListener('loadedmetadata', () => {
   setOverlaySize(video.videoWidth, video.videoHeight);
   scanner.reset(video.videoWidth, video.videoHeight);
-  barcodes.reset(video.videoWidth, video.videoHeight);
-  barcodes.start();
+  if (mode === 'dolls') {
+    barcodes.reset(video.videoWidth, video.videoHeight);
+    barcodes.start();
+  }
 });
 
 function toggleFullscreen() {
@@ -212,6 +230,49 @@ function drawPreview(detected, snapshot) {
     drawBox(location, color);
     drawPreviewTag(Math.min(location.topLeftCorner.x, location.bottomLeftCorner.x), Math.max(location.bottomLeftCorner.y, location.bottomRightCorner.y) + 6, `${p.name} · ${p.status}`, color);
   }
+}
+
+function drawPose(poses, snapshot) {
+  overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+  const w = overlay.width;
+  const h = overlay.height;
+  overlayCtx.lineWidth = Math.max(3, w * 0.003);
+  for (const lm of poses) {
+    const f = PoseSignals.features(lm);
+    const id = f ? poseOwner(f.cx) : null;
+    const p = id ? snapshot.people.find((q) => q.id === id) : null;
+    const color = p ? zoneColor(p.zone, p.color) : '#8b949e';
+    overlayCtx.strokeStyle = color;
+    for (const [a, b] of POSE_LINKS) {
+      if (!lm[a] || !lm[b] || lm[a].visibility < 0.5 || lm[b].visibility < 0.5) continue;
+      overlayCtx.beginPath();
+      overlayCtx.moveTo(lm[a].x * w, lm[a].y * h);
+      overlayCtx.lineTo(lm[b].x * w, lm[b].y * h);
+      overlayCtx.stroke();
+    }
+    if (p && f) drawPreviewTag(f.cx * w - 40, Math.max(0, lm[0].y * h - overlay.height * 0.12), `${p.name} · ${p.status}`, color);
+  }
+}
+
+function poseOwner(cx) {
+  let best = null;
+  for (const [id, track] of poseEngine.tracks) {
+    if (track.cx === null) continue;
+    if (!best || Math.abs(track.cx - cx) < best.d) best = { id, d: Math.abs(track.cx - cx) };
+  }
+  return best && best.d < 0.05 ? best.id : null;
+}
+
+function calibrationText(now) {
+  const step = poseEngine.calibrationStep(now);
+  if (!step) return;
+  if (step.done) {
+    const done = poseEngine.finishCalibration();
+    calibrating = false;
+    banner = { text: done.length ? `Calibrated: ${done.map((id) => id.toUpperCase()).join(', ')}.` : 'Calibration found nobody. Try again.', kind: 'info', at: now };
+    return;
+  }
+  banner = { text: `${step.phase.text} (${step.left})`, kind: 'info', at: now };
 }
 
 function wrap(text, maxWidth) {
@@ -589,7 +650,7 @@ function tick(now) {
   const dolls = [];
   const corners = [];
   const detected = [];
-  if (cameraOn && video.readyState === video.HAVE_ENOUGH_DATA) {
+  if (mode === 'dolls' && cameraOn && video.readyState === video.HAVE_ENOUGH_DATA) {
     barcodes.update(video, now);
     const seen = [
       ...scanner.scan(video).map((code) => ({ ...code, angle: qrFacingOf(code.location), axis: false })),
@@ -605,12 +666,22 @@ function tick(now) {
       detected.push({ parsed, location: code.location });
     }
   }
+  let poses = [];
+  if (mode === 'pose' && cameraOn && video.readyState === video.HAVE_ENOUGH_DATA) {
+    poses = poseScanner.detect(video, now);
+    const stamp = performance.now();
+    dolls.push(...poseEngine.update(stamp, poses));
+    if (calibrating) calibrationText(stamp);
+  }
   const events = board.observe(performance.now(), { dolls, corners });
   const snapshot = board.snapshot();
-  if (cameraOn) drawPreview(detected, snapshot);
+  if (cameraOn) {
+    if (mode === 'pose') drawPose(poses, snapshot);
+    else drawPreview(detected, snapshot);
+  }
   drawScreen(snapshot, now);
 
-  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes.state, video.videoWidth]);
+  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes.state, video.videoWidth, poseScanner.state]);
   if (events.length || key !== lastKey) {
     lastKey = key;
     refresh(events);
@@ -652,3 +723,9 @@ document.getElementById('soundToggle').addEventListener('change', (event) => Des
 rotateSelect.value = String(cameraConfig.rotate);
 applyRotation();
 fillCameras();
+
+document.getElementById('calibrateButton').addEventListener('click', () => {
+  if (mode !== 'pose' || !cameraOn) return;
+  calibrating = true;
+  poseEngine.startCalibration(performance.now());
+});

@@ -119,6 +119,7 @@
     constructor(people = PEOPLE) {
       this.people = people.map((p) => ({ ...p }));
       this.aspect = DEFAULT_ASPECT;
+      this.poseMode = false;
       this.links = new Map();
       this.papers = new Map(this.people.map((p) => [p.id, { map: null, fitAt: -Infinity, seen: 0 }]));
       this.state = new Map(this.people.map((p) => [p.id, {
@@ -163,7 +164,13 @@
       return this.people.filter((p) => this.state.get(p.id).zone === zone).map((p) => p.id);
     }
 
+    usePose() {
+      this.useCamera();
+      this.poseMode = true;
+    }
+
     mapFor(id, now) {
+      if (this.poseMode) return (x, y) => ({ u: 0.5, v: (y - 12) / 76 });
       const paper = this.papers.get(id);
       return paper.map && now - paper.fitAt < MAP_TTL_MS ? paper.map : defaultMap(this.indexOf(id));
     }
@@ -270,6 +277,7 @@
     }
 
     angleToward(from, to) {
+      if (this.poseMode) return to.x >= from.x ? 0 : Math.PI;
       return Math.atan2(to.y - from.y, (to.x - from.x) * this.aspect);
     }
 

@@ -41,10 +41,23 @@
           <option value="270">Rotate 270°</option>
         </select>
       </div>
+      <button id="calibrateButton" type="button" class="pose-only">Calibrate posture (15 s)</button>
       <label class="sound"><input id="soundToggle" type="checkbox" checked> Sound</label>
     </section>
 
-    <section>
+    <section class="pose-only">
+      <h2>BODY POSTURE</h2>
+      <ul class="how">
+        <li><b>Focus</b> look down at your work and stay fairly still.</li>
+        <li><b>Interact</b> sit upright with your head up and your hands down.</li>
+        <li><b>Feedback</b> raise a hand for a second.</li>
+        <li><b>Offer / accept</b> turn your face toward the other person.</li>
+        <li><b>Not now</b> turn your face away from them, or look down.</li>
+        <li>Left to right in the picture is A, B, C. Sit still while the model loads.</li>
+      </ul>
+    </section>
+
+    <section class="dolls-only">
       <h2>HOW IT WORKS</h2>
       <ul class="how">
         <li><b>Place</b> put your doll in a zone of your own sheet: <em>Focus</em>, <em>Interact</em> or <em>Feedback</em>.</li>
@@ -70,7 +83,8 @@
   <div id="start">
     <h2>Desk Ripple</h2>
     <p>Three students, three printed sheets, one camera above the desk, one big screen.<br>Put your doll in a zone to show how you are right now.</p>
-    <button id="startButton" type="button">[ Open camera ]</button>
+    <button id="startButton" type="button">[ Open camera: dolls and sheets ]</button>
+    <button id="poseButton" type="button">[ Open camera: body posture, no dolls ]</button>
     <button id="demoButton" type="button" class="ghost">[ Try the demo without a camera ]</button>
     <p id="startMessage"></p>
     <p class="codes">Dolls: <code>phone</code> = A, <code>object-a</code> = B, <code>object-b</code> = C (barcodes: <code>DA</code>, <code>DB</code>, <code>DC</code>). Each sheet has four corner codes, <code>corner-a-tl</code> to <code>corner-c-br</code> (barcodes: <code>A1</code> to <code>C4</code>).<br>QR codes and Code 128 barcodes both work. The top edge of a doll's QR code points where it looks. <a href="sheets.html">Print the sheets and dolls</a>.</p>
@@ -80,6 +94,8 @@
   <script src="scanner.js"></script>
   <script src="camera.js"></script>
   <script src="sound.js"></script>
+  <script src="pose.js"></script>
+  <script src="posescanner.js"></script>
   <script src="desk.js"></script>
   <script src="app.js"></script>
 </body>
