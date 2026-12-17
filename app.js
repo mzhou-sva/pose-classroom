@@ -32,6 +32,7 @@ const GREEN = '#3ecf8e';
 const ORANGE = '#ffb547';
 let running = false;
 let cameraOn = false;
+let seenPeople = 0;
 let lastKey = '';
 let banner = { text: '', kind: '', at: -Infinity };
 
@@ -61,7 +62,7 @@ function renderPeople(snapshot) {
   }
   if (mode === 'pose') {
     papersLine.textContent = cameraOn
-      ? `Body posture mode. Pose model: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available' }[poseScanner.state]}. People tracked: ${snapshot.people.filter((p) => p.zone).length}`
+      ? `Body posture mode. Pose model: ${{ idle: 'off', loading: 'loading…', ready: `on (${poseScanner.kind}, ${poseScanner.source})`, failed: `not available${poseScanner.error ? ` (${poseScanner.error})` : ''}. Reload the page` }[poseScanner.state]}. People seen: ${seenPeople}, tracked: ${snapshot.people.filter((p) => p.zone).length}`
       : '';
   } else papersLine.textContent = cameraOn
     ? `${DeskCamera.active().label || 'Camera'} (${DeskCamera.active().profile}${video.videoWidth ? `, ${video.videoWidth}×${video.videoHeight}` : ''}). Sheet corners seen: ${snapshot.papers.map((q) => `${q.id.toUpperCase()} ${q.corners}/4`).join('  ')}. Barcodes: ${{ idle: 'off', loading: 'loading…', ready: 'on', failed: 'not available (QR codes still work)' }[barcodes.state]}. QR reader: ${{ idle: 'off', loading: 'loading…', ready: 'fast', failed: 'basic (slower, needs bigger codes)' }[qrDetector.state]}`
@@ -675,6 +676,7 @@ function tick(now) {
   let poses = [];
   if (mode === 'pose' && cameraOn && video.readyState === video.HAVE_ENOUGH_DATA) {
     poses = poseScanner.detect(video, now);
+    seenPeople = poses.length;
     const stamp = performance.now();
     dolls.push(...poseEngine.update(stamp, poses));
     if (calibrating) calibrationText(stamp);
@@ -687,7 +689,7 @@ function tick(now) {
   }
   drawScreen(snapshot, now);
 
-  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes ? barcodes.state : '', qrDetector ? qrDetector.state : '', video.videoWidth, poseScanner ? poseScanner.state : '']);
+  const key = JSON.stringify([snapshot.people.map((p) => [p.zone, p.status, p.hint, p.aim, p.request, p.resting]), snapshot.papers, barcodes ? barcodes.state : '', qrDetector ? qrDetector.state : '', video.videoWidth, poseScanner ? poseScanner.state : '', seenPeople]);
   if (events.length || key !== lastKey) {
     lastKey = key;
     refresh(events);
@@ -729,6 +731,17 @@ document.getElementById('soundToggle').addEventListener('change', (event) => Des
 if (rotateSelect) rotateSelect.value = String(cameraConfig.rotate);
 applyRotation();
 fillCameras();
+
+const sensitivitySelect = document.getElementById('sensitivitySelect');
+if (sensitivitySelect && poseEngine) {
+  const saved = localStorage.getItem('desk-ripple-sensitivity');
+  if (saved && PoseSignals.SENSITIVITY[saved]) sensitivitySelect.value = saved;
+  poseEngine.setSensitivity(sensitivitySelect.value);
+  sensitivitySelect.addEventListener('change', () => {
+    poseEngine.setSensitivity(sensitivitySelect.value);
+    localStorage.setItem('desk-ripple-sensitivity', sensitivitySelect.value);
+  });
+}
 
 const calibrateButton = document.getElementById('calibrateButton');
 if (calibrateButton) calibrateButton.addEventListener('click', () => {

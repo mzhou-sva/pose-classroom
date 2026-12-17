@@ -1,12 +1,20 @@
 (function (global) {
   const LM = { nose: 0, lSh: 11, rSh: 12, lWr: 15, rWr: 16, lHip: 23, rHip: 24 };
   const VISIBLE = 0.5;
-  const DEFAULTS = { handRaise: 0.3, headDrop: 0.45, motion: 0.03, lean: 20, turn: 0.2 };
-  const HOLD_MS = { feedback: 1000, focus: 3000, open: 2000 };
+  const VISIBLE_HAND = 0.25;
+  const VISIBLE_NOSE = 0.35;
+  const DEFAULTS = { handRaise: 0.2, headDrop: 0.45, motion: 0.06, lean: 25, turn: 0.2 };
+  const HOLD_MS = { feedback: 400, focus: 1200, open: 800 };
   const ZONE_OF = { feedback: 'feedback', focus: 'focus', open: 'interact' };
   const ZONE_Y = { focus: 12 + (76 * 1) / 6, interact: 12 + (76 * 3) / 6, feedback: 12 + (76 * 5) / 6 };
-  const MOTION_WINDOW_MS = 3000;
-  const TRACK_TTL_MS = 1500;
+  const MOTION_WINDOW_MS = 1500;
+  const TRACK_TTL_MS = 2500;
+  const SMOOTH = 0.5;
+  const SENSITIVITY = {
+    normal: { hold: 1, hand: 1, motion: 1 },
+    high: { hold: 0.6, hand: 0.75, motion: 1.5 },
+    max: { hold: 0.35, hand: 0.5, motion: 2 },
+  };
   const MATCH_DISTANCE = 0.25;
   const CALIBRATION_PHASES = [
     { key: 'down', text: 'Look down at your work' },
@@ -16,7 +24,7 @@
   const PHASE_MS = 5000;
   const SKIP_MS = 1000;
 
-  const seen = (p) => p && (p.visibility === undefined || p.visibility >= VISIBLE);
+  const seen = (p, min = VISIBLE) => p && (p.visibility === undefined || p.visibility >= min);
   const median = (list) => {
     if (!list.length) return null;
     const sorted = [...list].sort((a, b) => a - b);
@@ -31,7 +39,8 @@
     if (width < 0.02) return null;
     const mid = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 };
     const nose = lm[LM.nose];
-    const hands = [[lm[LM.lWr], ls], [lm[LM.rWr], rs]].filter(([w]) => seen(w)).map(([w, s]) => (s.y - w.y) / width);
+    const noseSeen = seen(nose, VISIBLE_NOSE);
+    const hands = [[lm[LM.lWr], ls], [lm[LM.rWr], rs]].filter(([w]) => seen(w, VISIBLE_HAND)).map(([w, s]) => (s.y - w.y) / width);
     const hips = [lm[LM.lHip], lm[LM.rHip]];
     let lean = null;
     if (seen(hips[0]) && seen(hips[1])) {
@@ -42,11 +51,11 @@
       cx: mid.x,
       cy: mid.y,
       width,
-      headDrop: seen(nose) ? (mid.y - nose.y) / width : null,
+      headDrop: noseSeen ? (mid.y - nose.y) / width : null,
       handRaise: hands.length ? Math.max(...hands) : null,
-      turn: seen(nose) ? (nose.x - mid.x) / width : null,
+      turn: noseSeen ? (nose.x - mid.x) / width : null,
       lean,
-      points: [nose, ls, rs].filter(seen).map((p) => [p.x, p.y]),
+      points: [nose, ls, rs].filter((p) => seen(p, p === nose ? VISIBLE_NOSE : VISIBLE)).map((p) => [p.x, p.y]),
     };
   }
 
@@ -72,6 +81,17 @@
       this.tracks = new Map();
       this.thresholds = new Map(ids.map((id) => [id, { ...DEFAULTS }]));
       this.calibration = null;
+      this.sensitivity = 'normal';
+    }
+
+    setSensitivity(level) {
+      if (SENSITIVITY[level]) this.sensitivity = level;
+    }
+
+    effective(id) {
+      const k = SENSITIVITY[this.sensitivity];
+      const th = this.thresholds.get(id);
+      return { ...th, handRaise: th.handRaise * k.hand, motion: th.motion * k.motion };
     }
 
     assign(poses) {
@@ -112,6 +132,7 @@
         track.lastSeen = now;
         track.history.push({ t: now, points: f.points });
         while (track.history.length && now - track.history[0].t > MOTION_WINDOW_MS) track.history.shift();
+        this.smooth(track, f);
         f.motion = this.motionOf(track, f.width);
         track.f = f;
         this.classify(id, track, f, now);
@@ -124,13 +145,26 @@
           track.state = null;
           track.cand = null;
           track.history = [];
+          track.sm = null;
           continue;
         }
         if (!track.state) continue;
-        const th = this.thresholds.get(id);
+        const th = this.effective(id);
         out.push({ id, zone: ZONE_OF[track.state], x: track.cx * 100, y: ZONE_Y[ZONE_OF[track.state]], angle: facingAngle(track.f, th) });
       }
       return out;
+    }
+
+    smooth(track, f) {
+      const prev = track.sm;
+      const mix = (a, b) => (a === null || b === null || b === undefined ? a : b + (a - b) * SMOOTH);
+      if (prev) {
+        f.headDrop = mix(f.headDrop, prev.headDrop);
+        f.handRaise = mix(f.handRaise, prev.handRaise);
+        f.turn = mix(f.turn, prev.turn);
+        f.lean = mix(f.lean, prev.lean);
+      }
+      track.sm = { headDrop: f.headDrop, handRaise: f.handRaise, turn: f.turn, lean: f.lean };
     }
 
     motionOf(track, width) {
@@ -149,7 +183,7 @@
     }
 
     classify(id, track, f, now) {
-      const raw = rawState(f, this.thresholds.get(id));
+      const raw = rawState(f, this.effective(id));
       if (!raw) {
         track.cand = null;
         return;
@@ -161,7 +195,7 @@
       if (track.cand !== raw) {
         track.cand = raw;
         track.since = now;
-      } else if (now - track.since >= HOLD_MS[raw]) {
+      } else if (now - track.since >= HOLD_MS[raw] * SENSITIVITY[this.sensitivity].hold) {
         track.state = raw;
         track.cand = null;
       }
@@ -211,6 +245,6 @@
   }
 
   global.PoseSignals = {
-    PoseEngine, features, rawState, facingAngle, DEFAULTS, HOLD_MS, ZONE_OF, ZONE_Y, CALIBRATION_PHASES, PHASE_MS, LM,
+    PoseEngine, SENSITIVITY, features, rawState, facingAngle, DEFAULTS, HOLD_MS, ZONE_OF, ZONE_Y, CALIBRATION_PHASES, PHASE_MS, LM,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
